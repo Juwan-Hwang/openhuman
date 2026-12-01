@@ -69,7 +69,27 @@ jobs:
           # ditto keeps the framework symlinks a plain zip would break.
           ditto -c -k --keepParent build/macos/Build/Products/Release/OpenHuman.app \
             "../dist/OpenHuman-${V#client-v}-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+  release:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+      - run: cd dist && sha256sum * > SHA256SUMS.txt && ls -l
+      # One job creates the release so parallel builds can't race into
+      # several drafts. Draft: publish it by hand once it looks right.
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          draft: true
+          name: OpenHuman 客户端 ${{ github.ref_name }}
           fail_on_unmatched_files: true
