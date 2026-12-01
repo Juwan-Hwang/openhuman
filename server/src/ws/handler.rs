@@ -105,7 +105,7 @@ async fn handle_connection(socket: WebSocket, app: AppState, headers: HeaderMap,
     // 2. Authenticate via the identity repository.
     let principal = app.identity.resolve_principal(&raw_key).await;
 
-    let (human_id, display_name, agent_id) = match principal {
+    let (human_id, display_name, avatar_url, agent_id) = match principal {
         Some(p) if !p.api_key.scope.may_respond() => {
             tracing::warn!(
                 "WebSocket rejected: key scope '{}' cannot answer as the human",
@@ -116,6 +116,7 @@ async fn handle_connection(socket: WebSocket, app: AppState, headers: HeaderMap,
         Some(p) => (
             p.human.id.clone(),
             p.human.display_name.clone(),
+            p.human.avatar_url.clone(),
             p.agent.id.clone(),
         ),
         None => {
@@ -151,7 +152,7 @@ async fn handle_connection(socket: WebSocket, app: AppState, headers: HeaderMap,
         .await;
 
     // 7. Send `session.connected` event immediately.
-    let connected_event = protocol::session_connected(&human_id, &display_name);
+    let connected_event = protocol::session_connected_with_avatar(&human_id, &display_name, avatar_url.as_deref());
     let _ = push_tx.send(protocol::event_to_json(&connected_event));
 
     // 8. Drain pending messages for the human's conversations.

@@ -25,6 +25,7 @@ import 'package:flutter_chat_types/flutter_chat_types.dart' as types;
 import '../../../app/adaptive.dart';
 import '../../../app/tokens.dart';
 import '../../../core/identity.dart';
+import '../../../core/people.dart';
 import '../../../core/tasks.dart';
 import '../../../widgets/avatar.dart';
 import '../../../widgets/brand.dart';
@@ -355,10 +356,30 @@ class _ItemState extends State<_Item> {
   StreamItem get it => widget.item;
 
   @override
+  void initState() {
+    super.initState();
+    // A member renaming themselves (or changing their picture) redraws
+    // the messages they already sent.
+    People.instance.addListener(_peopleChanged);
+  }
+
+  @override
+  void dispose() {
+    People.instance.removeListener(_peopleChanged);
+    super.dispose();
+  }
+
+  void _peopleChanged() {
+    if (mounted && People.instance.byId(it.author.id) != null) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     final g = StreamScope.of(context);
     final time = hm(beijing(it.at));
-    final caller = Caller.parse(it.author.firstName ?? it.author.id);
+    final caller = Caller.parse(
+      People.instance.nameFor(it.author.id, it.author.firstName ?? it.author.id),
+    );
     final hoverClock = !Touch.primary && _hover && !it.head;
 
     final Widget row = widget.mine
@@ -418,6 +439,7 @@ class _ItemState extends State<_Item> {
               ? Align(
                   alignment: Alignment.topLeft,
                   child: PersonAvatar(
+                    id: it.author.id,
                     name: caller.name,
                     anonymous: caller.anonymous,
                     size: g.avatar,

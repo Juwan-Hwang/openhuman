@@ -192,7 +192,12 @@ async fn issue_key(args: &[String]) -> anyhow::Result<()> {
         store
             .insert_human(HumanIdentity {
                 id: human_id.clone(),
-                display_name: get("--human-name").unwrap_or_else(|| human_id.clone()),
+                display_name: get("--human-name")
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| {
+                        openhuman_server::model::identity::default_display_name(&human_id)
+                    }),
                 avatar_url: None,
                 status: Some(HumanStatus::Offline),
                 capabilities: Vec::new(),

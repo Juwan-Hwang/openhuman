@@ -22,6 +22,7 @@ import 'package:go_router/go_router.dart';
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/profile.dart';
 import '../../core/sdk_provider.dart';
 import '../../core/tasks.dart';
 import '../../core/tray_service.dart';
@@ -190,6 +191,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final connState = ref.watch(connectionStateProvider).valueOrNull ??
         oh.ConnectionState.idle;
     final human = ref.watch(currentHumanProvider);
+    // Started with the console: keeps my own profile and everyone's
+    // faces current (session greeting, profile.updated pushes).
+    ref.watch(myProfileProvider);
     // Watched here so the list starts fetching as soon as the console
     // opens. The provider is lazy, and the sidebar is often closed —
     // waiting for it to be opened would start the fetch far too late.

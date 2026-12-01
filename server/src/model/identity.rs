@@ -100,6 +100,59 @@ pub struct HumanIdentity {
     pub updated_at: DateTime<Utc>,
 }
 
+/// A human editing their own profile (`PATCH /v1/me`). Every field is
+/// optional: `None` leaves it alone. `avatar_url: Some(None)` clears the
+/// picture; `metadata` entries set a key, or remove it when `None`.
+#[derive(Debug, Clone, Default)]
+pub struct HumanProfilePatch {
+    pub display_name: Option<String>,
+    pub avatar_url: Option<Option<String>>,
+    pub metadata: Vec<(String, Option<serde_json::Value>)>,
+}
+
+impl HumanProfilePatch {
+    /// Apply to a human in place (shared by every backend).
+    pub fn apply(&self, h: &mut HumanIdentity) {
+        if let Some(n) = &self.display_name {
+            h.display_name = n.clone();
+        }
+        if let Some(a) = &self.avatar_url {
+            h.avatar_url = a.clone();
+        }
+        for (k, v) in &self.metadata {
+            match v {
+                Some(v) => {
+                    h.metadata.insert(k.clone(), v.clone());
+                }
+                None => {
+                    h.metadata.remove(k);
+                }
+            }
+        }
+        h.updated_at = Utc::now();
+    }
+}
+
+/// The name a new human gets when nobody named them: "用户" plus the
+/// last four characters of the id ("hum_8f3a2c" → "用户3a2c"), so two new
+/// people are told apart without anyone being called by a raw id.
+pub fn default_display_name(human_id: &str) -> String {
+    let tail: String = human_id
+        .trim_start_matches("hum_")
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if tail.is_empty() {
+        "用户".to_string()
+    } else {
+        format!("用户{}", tail)
+    }
+}
+
 /// Human presence status — realtime value (future: Redis-backed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

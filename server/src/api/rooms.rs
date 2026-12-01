@@ -148,15 +148,15 @@ pub async fn get_room(
     }
     let mut members = Vec::new();
     for p in &room.participants {
-        let name = app
-            .identity
-            .get_human(&p.participant.participant_id)
-            .await
+        let human = app.identity.get_human(&p.participant.participant_id).await;
+        let avatar = human.as_ref().and_then(|h| h.avatar_url.clone());
+        let name = human
             .map(|h| h.display_name)
             .unwrap_or_else(|| p.participant.participant_id.clone());
         members.push(json!({
             "participant_id": p.participant.participant_id,
             "display_name": name,
+            "avatar_url": avatar,
             "role": p.role.map(|r| match r {
                 ParticipantRole::Owner => "owner",
                 ParticipantRole::Member => "member",
@@ -516,14 +516,27 @@ pub async fn room_messages(
             q.limit.unwrap_or(500).min(1000),
         )
         .await;
+    // Human senders by their current name and face, not the snapshot
+    // stored when they spoke (they may have renamed since).
+    let human_ids: Vec<String> = msgs
+        .iter()
+        .filter(|m| m.sender.participant_type == crate::model::identity::ParticipantType::Human)
+        .map(|m| m.sender.participant_id.clone())
+        .collect();
+    let live = crate::api::me::live_senders(&app, human_ids).await;
     let out: Vec<Value> = msgs
         .iter()
         .map(|m| {
+            let now = live.get(&m.sender.participant_id);
+            let name = now
+                .map(|(n, _)| n.as_str())
+                .or(m.sender.display_name.as_deref());
             json!({
                 "id": m.id,
                 "room_seq": m.room_seq,
                 "sender_id": m.sender.participant_id,
-                "sender_name": crate::rooms::tagged_display_name(m.sender.display_name.as_deref(), &m.metadata),
+                "sender_avatar_url": now.and_then(|(_, a)| a.clone()),
+                "sender_name": crate::rooms::tagged_display_name(name, &m.metadata),
                 "text": m.content.as_text().unwrap_or(""),
                 "metadata": m.metadata,
                 "created_at": m.created_at,

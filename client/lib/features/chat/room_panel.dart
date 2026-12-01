@@ -130,6 +130,7 @@ class _RoomPanelSheetState extends ConsumerState<_RoomPanelSheet> {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: PersonAvatar(
+                      id: memberId(m),
                       name: m['display_name'] as String? ?? memberId(m) ?? '?',
                       size: 26,
                     ),

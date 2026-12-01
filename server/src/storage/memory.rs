@@ -279,6 +279,17 @@ impl IdentityRepository for MemoryStore {
         data.agents.get(id).cloned()
     }
 
+    async fn update_human_profile(
+        &self,
+        id: &str,
+        patch: &crate::model::identity::HumanProfilePatch,
+    ) -> Option<HumanIdentity> {
+        let mut data = self.data.lock().await;
+        let h = data.humans.get_mut(id)?;
+        patch.apply(h);
+        Some(h.clone())
+    }
+
     async fn set_human_status(&self, id: &str, status: HumanStatus) -> bool {
         let mut data = self.data.lock().await;
         match data.humans.get_mut(id) {
@@ -1030,7 +1041,12 @@ impl crate::storage::traits::FileRepository for MemoryStore {
                 d.files.remove(&fid);
                 continue;
             }
-            if over_total > 0 {
+            // Avatars are tiny and someone's face: only their owner's own
+            // quota (one picture) may replace them, never the global cap.
+            if over_total > 0
+                && d.files.get(&fid).map(|f| f.purpose.as_str())
+                    != Some(crate::api::me::AVATAR_PURPOSE)
+            {
                 over_total = over_total.saturating_sub(len);
                 d.files.remove(&fid);
             }

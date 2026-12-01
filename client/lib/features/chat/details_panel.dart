@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
 import '../../core/sdk_provider.dart';
+import '../profile/profile_sheet.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/controls.dart';
 import '../../widgets/glyphs.dart';
@@ -398,6 +399,7 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
               for (final m in members)
                 _MemberRow(
                   key: ValueKey('member-${memberId(m) ?? m['display_name']}'),
+                  id: memberId(m),
                   name: m['display_name'] as String? ?? memberId(m) ?? '?',
                   owner: m['role'] == 'owner',
                   me: memberId(m) != null && memberId(m) == me,
@@ -562,12 +564,14 @@ Future<bool> _confirm(
 class _MemberRow extends StatelessWidget {
   const _MemberRow({
     super.key,
+    this.id,
     required this.name,
     required this.owner,
     required this.me,
     this.onRemove,
   });
 
+  final String? id;
   final String name;
   final bool owner;
   final bool me;
@@ -575,11 +579,11 @@ class _MemberRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: Sp.x3, vertical: 7),
       child: Row(
         children: [
-          PersonAvatar(name: name, size: Sz.avatarSm, me: me),
+          PersonAvatar(id: id, name: name, size: Sz.avatarSm, me: me),
           const SizedBox(width: Sp.x25),
           Flexible(
             child: Text(
@@ -606,6 +610,17 @@ class _MemberRow extends StatelessWidget {
               onTap: onRemove,
             ),
         ],
+      ),
+    );
+    if (!me) return row;
+    // My own row opens my profile.
+    return Tooltip(
+      message: '编辑个人资料',
+      child: InkWell(
+        key: const ValueKey('member-me-edit'),
+        borderRadius: BorderRadius.circular(Rd.md),
+        onTap: () => ProfileSheet.show(context),
+        child: row,
       ),
     );
   }

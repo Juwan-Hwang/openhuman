@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
 import 'identity.dart';
+import 'people.dart';
 import 'tasks.dart';
 
 // ═══════════════════════════════════════════════════════════════
@@ -279,7 +280,12 @@ final roomInfoProvider =
   if (info == null || !info.isGroup) return null;
   try {
     final client = ref.read(openHumanClientProvider);
-    return await client.getRoom(roomId);
+    final room = await client.getRoom(roomId);
+    // Members' current names and pictures, for every avatar in the app.
+    People.instance.absorbMembers(
+      ((room['members'] as List?) ?? const []).whereType<Map<String, dynamic>>(),
+    );
+    return room;
   } catch (_) {
     return null;
   }

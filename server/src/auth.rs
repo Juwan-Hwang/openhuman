@@ -145,7 +145,13 @@ pub async fn require_api_key(
         );
     }
 
-    let allowed = if room_prefix.is_some() || caller_route {
+    // The human's own file library (list, meta, content, upload, delete)
+    // is the seat's as much as the caller's: files are owned by the key's
+    // agent either way. Only these routes; /v1/uploads etc. stay callers'.
+    let file_library_route = path == "/v1/files" || path.starts_with("/v1/files/");
+    let allowed = if file_library_route && room_prefix.is_none() {
+        principal.api_key.scope.may_call() || principal.api_key.scope.may_respond()
+    } else if room_prefix.is_some() || caller_route {
         principal.api_key.scope.may_call()
     } else {
         principal.api_key.scope.may_respond()
