@@ -520,6 +520,15 @@ pub fn build_router(state: AppState) -> Router {
             post(seat::model_name).get(seat::model_name_get),
         )
         // A key of their own for each person who may reach the seat.
+        // The human's own profile (seat keys only; see api::me).
+        .route(
+            "/v1/me",
+            get(api::me::get_me).patch(api::me::patch_me),
+        )
+        .route(
+            "/v1/me/avatar",
+            post(api::me::upload_avatar).delete(api::me::delete_avatar),
+        )
         .route(
             "/v1/seat/caller-keys",
             post(api::contacts::create).get(api::contacts::list),
@@ -632,6 +641,9 @@ pub fn build_router(state: AppState) -> Router {
         // Without it the container is reported unhealthy forever even
         // though the server is serving traffic fine.
         .route("/healthz", get(health))
+        // Avatars load in any member's client without a key (`<img>`),
+        // at an unguessable id; only avatar files are served here.
+        .route("/v1/avatars/:avatar_id", get(api::me::public_avatar))
         // ChatKit's protocol takes a session's client secret as well as a key.
         .route("/v1/chatkit", post(api::chatkit::protocol))
         .route("/ws", get(ws::ws_handler));

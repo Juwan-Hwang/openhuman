@@ -20,6 +20,7 @@ import '../../widgets/glyphs.dart';
 import '../../widgets/sheet.dart';
 import '../../core/identity.dart';
 import '../files/file_library.dart';
+import '../profile/profile_sheet.dart';
 import '../../widgets/haptics.dart';
 import '../../widgets/swipe_actions.dart';
 import 'stream/message_stream.dart' show beijing;
@@ -409,6 +410,7 @@ class _ConversationSidebarState extends ConsumerState<ConversationSidebar> {
                             ),
                           ),
                           const Spacer(),
+                          const _ProfileButton(),
                           DkIconButton(
                             key: const ValueKey('open-files'),
                             glyph: Glyph.folder,
@@ -1719,6 +1721,40 @@ class _SelectMark extends StatelessWidget {
             ),
             child:
                 on ? Icon(Icons.check_rounded, size: 15, color: Dk.ink) : null,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Me, at the foot of the list: opens 个人资料 (name, picture).
+class _ProfileButton extends ConsumerWidget {
+  const _ProfileButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final me = ref.watch(currentHumanProvider);
+    final edge = Touch.primary ? Sz.hitTouch : Sz.hit;
+    return Tooltip(
+      message: '个人资料',
+      child: Semantics(
+        button: true,
+        label: '个人资料',
+        child: InkResponse(
+          key: const ValueKey('open-profile'),
+          radius: edge / 2,
+          onTap: () => ProfileSheet.show(context),
+          child: SizedBox.square(
+            dimension: edge,
+            child: Center(
+              child: PersonAvatar(
+                id: me?.id,
+                name: me?.displayName ?? '我',
+                me: true,
+                size: 22,
+              ),
+            ),
           ),
         ),
       ),

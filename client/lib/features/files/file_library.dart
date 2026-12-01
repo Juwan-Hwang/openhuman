@@ -171,8 +171,8 @@ class _FileLibrarySheetState extends ConsumerState<FileLibrarySheet> {
       if (mounted) {
         toast(context, picked.length == 1 ? '已上传' : '已上传 ${picked.length} 个文件');
       }
-    } catch (_) {
-      if (mounted) toast(context, '无法上传');
+    } catch (e) {
+      if (mounted) toast(context, '无法上传：${oh.errorReason(e)}');
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
@@ -270,9 +270,10 @@ class _FileLibrarySheetState extends ConsumerState<FileLibrarySheet> {
           Flexible(
             child: files.when(
               loading: () => const _Note(loading: true, title: '正在加载…'),
-              error: (_, __) => _Note(
+              error: (e, __) => _Note(
                 icon: Icons.cloud_off_outlined,
                 title: '无法加载文件',
+                subtitle: oh.errorReason(e),
                 action: DkButton(
                   label: '重试',
                   glyph: Glyph.retry,
@@ -537,9 +538,10 @@ class _Note extends StatelessWidget {
   const _Note({
     required this.title,
     this.icon,
+    this.subtitle,
     this.action,
     this.loading = false,
-  }) : subtitle = null;
+  });
 
   final String title;
   final IconData? icon;

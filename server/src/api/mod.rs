@@ -18,6 +18,7 @@ pub mod files;
 pub mod history;
 pub mod images;
 pub mod library;
+pub mod me;
 pub mod mock;
 pub mod moderations;
 pub mod openai;

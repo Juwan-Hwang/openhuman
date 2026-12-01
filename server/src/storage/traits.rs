@@ -91,6 +91,18 @@ pub trait IdentityRepository: Send + Sync {
         false
     }
 
+    /// Apply a human's edit of their own profile and return the result;
+    /// `None` when no such human exists. The default changes nothing
+    /// (fails closed: the caller is told it did not happen).
+    async fn update_human_profile(
+        &self,
+        id: &str,
+        patch: &crate::model::identity::HumanProfilePatch,
+    ) -> Option<HumanIdentity> {
+        let _ = (id, patch);
+        None
+    }
+
     /// Rename an agent, restricted to agents this human actually talks to.
     ///
     /// The seeded name is rarely what the human calls the thing. Scoping

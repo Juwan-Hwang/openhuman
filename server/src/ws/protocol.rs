@@ -65,12 +65,22 @@ use crate::model::event::Event;
 ///
 /// Sent immediately after WS authentication succeeds.
 pub fn session_connected(human_id: &str, display_name: &str) -> Event {
+    session_connected_with_avatar(human_id, display_name, None)
+}
+
+/// `session.connected` with the human's current avatar (when they set one).
+pub fn session_connected_with_avatar(
+    human_id: &str,
+    display_name: &str,
+    avatar_url: Option<&str>,
+) -> Event {
     Event::new(
         "session.connected",
         human_id, // conversation_id is the human's own session channel
         serde_json::json!({
             "human_id": human_id,
             "display_name": display_name,
+            "avatar_url": avatar_url,
         }),
     )
 }
@@ -126,6 +136,13 @@ pub fn message_received_with_images(
             "images": images,
         }),
     )
+}
+
+/// Build a `profile.updated` event: a human changed their name or
+/// avatar. Sent on the human's own channel (`conversation_id` = their id)
+/// and on every room they are in, so members redraw them.
+pub fn profile_updated(conversation_id: &str, data: serde_json::Value) -> Event {
+    Event::new("profile.updated", conversation_id, data)
 }
 
 /// Build a `room.member_joined` event.

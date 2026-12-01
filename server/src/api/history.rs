@@ -159,9 +159,20 @@ pub async fn list_messages(
     let start = messages.len().saturating_sub(limit);
     messages = messages.split_off(start);
 
+    // Human senders by their current name and face (see api::me).
+    let human_ids: Vec<String> = messages
+        .iter()
+        .filter(|m| m.sender.participant_type == crate::model::identity::ParticipantType::Human)
+        .map(|m| m.sender.participant_id.clone())
+        .collect();
+    let live = crate::api::me::live_senders(&app, human_ids).await;
     let out: Vec<serde_json::Value> = messages
         .iter()
         .map(|m| {
+            let now = live.get(&m.sender.participant_id);
+            let name = now
+                .map(|(n, _)| n.as_str())
+                .or(m.sender.display_name.as_deref());
             let images: Vec<String> = m
                 .metadata
                 .get("images")
@@ -178,7 +189,8 @@ pub async fn list_messages(
                 "conversation_id": m.conversation_id,
                 "sender_id": m.sender.participant_id,
                 "sender_type": format!("{:?}", m.sender.participant_type).to_lowercase(),
-                "sender_name": crate::rooms::tagged_display_name(m.sender.display_name.as_deref(), &m.metadata),
+                "sender_name": crate::rooms::tagged_display_name(name, &m.metadata),
+                "sender_avatar_url": now.and_then(|(_, a)| a.clone()),
                 "text": m.content.as_text().unwrap_or(""),
                 "images": images,
                 "created_at": m.created_at.to_rfc3339(),

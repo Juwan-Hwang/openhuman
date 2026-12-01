@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../app/tokens.dart';
 import '../core/identity.dart';
+import '../core/people.dart';
 import 'glyphs.dart';
 
 /// The hue for [name], stable across sessions.
@@ -29,10 +30,22 @@ class PersonAvatar extends StatelessWidget {
     this.me = false,
     this.anonymous = false,
     this.waiting = false,
+    this.id,
+    this.imageUrl,
   });
 
+  /// The name the call site knows. When [id] (or, for [me], the signed-in
+  /// human) is in [People], the live name and picture win, so a profile
+  /// edit redraws every avatar at once.
   final String name;
   final double size;
+
+  /// The person's id (`hum_…`), when the call site knows it.
+  final String? id;
+
+  /// A picture to show regardless of [People] (the profile editor's
+  /// preview). Without one, the initials face is drawn.
+  final String? imageUrl;
 
   /// The signed-in person: Paper, the brand's own face.
   final bool me;
@@ -45,8 +58,39 @@ class PersonAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (anonymous && imageUrl == null) return _build(name, null);
+    return ListenableBuilder(
+      listenable: People.instance,
+      builder: (context, _) {
+        final people = People.instance;
+        final live = people.byId(id) ??
+            (me ? people.me : null) ??
+            (id == null ? people.byName(name) : null);
+        return _build(live?.name ?? name, imageUrl ?? live?.avatarUrl);
+      },
+    );
+  }
+
+  Widget _build(String name, String? picture) {
     final Widget face;
-    if (anonymous) {
+    if (picture != null && !anonymous) {
+      face = ClipOval(
+        child: Image.network(
+          picture,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          // Decode at the size drawn, not the upload's full resolution.
+          cacheWidth: (size * 3).round(),
+          // A picture that cannot load falls back to the initials face,
+          // the same one everyone without a picture has.
+          errorBuilder: (_, __, ___) => _initials(name),
+          frameBuilder: (_, child, frame, sync) =>
+              sync || frame != null ? child : _initials(name),
+        ),
+      );
+    } else if (anonymous) {
       face = Container(
         width: size,
         height: size,
@@ -59,13 +103,19 @@ class PersonAvatar extends StatelessWidget {
         child: GlyphIcon(Glyph.person, size: size * 0.56, color: Dk.t3),
       );
     } else {
-      final all = initialsOf(name);
+      face = _initials(name);
+    }
+    return _badge(face);
+  }
+
+  Widget _initials(String name) {
+    final all = initialsOf(name);
       final cjk = RegExp(r'[\u3400-\u9fff]').hasMatch(all);
       // Two characters only fit a face big enough to read them.
       final letters = cjk && size < 30 && all.characters.length > 1
           ? all.characters.last
           : all;
-      face = Container(
+      return Container(
         width: size,
         height: size,
         alignment: Alignment.center,
@@ -88,7 +138,9 @@ class PersonAvatar extends StatelessWidget {
           ),
         ),
       );
-    }
+  }
+
+  Widget _badge(Widget face) {
     if (!waiting) return face;
     final b = (size * 0.3).clamp(Sz.dotSm + 2, 14.0);
     return SizedBox.square(

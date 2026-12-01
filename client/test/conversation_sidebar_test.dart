@@ -163,7 +163,11 @@ void main() {
     expect(_statusOf(tester), ConversationListStatus.ready);
     // And the recovered row replaces the error message.
     expect(find.text('连接超时'), findsNothing);
-    expect(find.byType(PersonAvatar), findsOneWidget);
+    // One conversation row (the footer also shows my own avatar, 个人资料).
+    expect(
+      find.byWidgetPredicate((w) => w is PersonAvatar && !w.me),
+      findsOneWidget,
+    );
   });
 
   testWidgets('ending the turn clears the row\'s 待回复', (tester) async {
@@ -224,7 +228,11 @@ void main() {
 
     expect(client.fetchCount, 1);
     expect(find.text('未连接'), findsNothing);
-    expect(find.byType(PersonAvatar), findsOneWidget);
+    // One conversation row (the footer also shows my own avatar, 个人资料).
+    expect(
+      find.byWidgetPredicate((w) => w is PersonAvatar && !w.me),
+      findsOneWidget,
+    );
   });
 
   test('a failed trash load does not read as an empty trash', () async {

@@ -61,13 +61,78 @@ import 'workspace.dart';
 /// contains only the fields the Flutter client needs for display
 /// after a WebSocket session is established.
 class HumanSession {
-  const HumanSession({required this.id, required this.displayName});
+  const HumanSession({
+    required this.id,
+    required this.displayName,
+    this.avatarUrl,
+  });
 
   /// The authenticated human's ID (`hum_` prefixed).
   final String id;
 
   /// The human's display name (shown in the UI).
   final String displayName;
+
+  /// Their picture, when they set one: an `https://` URL or a server path
+  /// (`/v1/avatars/<id>`; see [OpenHumanClient.resolveUrl]). `null` means
+  /// the generated initials avatar.
+  final String? avatarUrl;
+}
+
+/// A human's profile as `GET/PATCH /v1/me` and `profile.updated` carry it.
+class HumanProfile {
+  const HumanProfile({
+    required this.id,
+    required this.displayName,
+    this.avatarUrl,
+    this.title,
+    this.bio,
+  });
+
+  final String id;
+  final String displayName;
+  final String? avatarUrl;
+  final String? title;
+  final String? bio;
+
+  factory HumanProfile.fromJson(Map<String, dynamic> j) {
+    String? s(String k) {
+      final v = j[k];
+      return v is String && v.isNotEmpty ? v : null;
+    }
+
+    return HumanProfile(
+      id: (s('id') ?? s('human_id') ?? s('participant_id')) ?? '',
+      displayName: s('display_name') ?? '',
+      avatarUrl: s('avatar_url'),
+      title: s('title'),
+      bio: s('bio'),
+    );
+  }
+}
+
+/// One `profile.updated` push: someone (maybe the signed-in human) changed
+/// their name or picture. [conversationId] is the room it was announced
+/// in, or the human's own id on their own channel.
+class ProfileUpdate {
+  const ProfileUpdate(this.conversationId, this.profile);
+  final String conversationId;
+  final HumanProfile profile;
+}
+
+/// The server's reason in a failed request ("display_name is at most 40
+/// characters."), or the error's own text when there is none.
+String errorReason(Object e) {
+  final text = e is HttpException ? e.message : e.toString();
+  final at = text.indexOf('{');
+  if (at >= 0) {
+    try {
+      final j = jsonDecode(text.substring(at));
+      final m = j is Map ? (j['error'] is Map ? j['error']['message'] : null) : null;
+      if (m is String && m.isNotEmpty) return m;
+    } catch (_) {}
+  }
+  return text;
 }
 
 // ═════════════════════════════════════════════════════════════════
@@ -149,6 +214,9 @@ class OpenHumanClient {
   /// Controller for `error` events (typed).
   final _errorsController = StreamController<ErrorData>.broadcast();
 
+  /// Controller for `profile.updated` events.
+  final _profileUpdatesController = StreamController<ProfileUpdate>.broadcast();
+
   /// Controller for raw (untyped) events — passthrough.
   final _rawEventsController = StreamController<OpenHumanEvent>.broadcast();
 
@@ -225,6 +293,10 @@ class OpenHumanClient {
   ///
   /// Emitted when `event.eventType == 'error'`.
   Stream<ErrorData> get errors => _errorsController.stream;
+
+  /// Stream of `profile.updated` events: a human (the signed-in one, or a
+  /// member of one of their rooms) changed their name or picture.
+  Stream<ProfileUpdate> get profileUpdates => _profileUpdatesController.stream;
 
   /// Stream of raw, untyped [OpenHumanEvent] frames.
   ///
@@ -330,7 +402,10 @@ class OpenHumanClient {
         _handleError(event);
         break;
       case null:
-        // Unknown event type — already forwarded to rawEvents.
+        // Unknown to the typed enum — already forwarded to rawEvents.
+        if (event.eventType == 'profile.updated') {
+          _handleProfileUpdated(event);
+        }
         break;
     }
   }
@@ -340,14 +415,38 @@ class OpenHumanClient {
   void _handleSessionConnected(OpenHumanEvent event) {
     try {
       final data = SessionConnectedData.fromJson(event.data);
+      final avatar = event.data['avatar_url'];
       _currentHuman = HumanSession(
         id: data.humanId,
         displayName: data.displayName,
+        avatarUrl: avatar is String && avatar.isNotEmpty ? avatar : null,
       );
     } on Object {
       // Malformed payload — ignore. The raw event is still
       // available via [rawEvents].
     }
+  }
+
+  void _handleProfileUpdated(OpenHumanEvent event) {
+    try {
+      final p = HumanProfile.fromJson(event.data);
+      if (p.id.isEmpty) return;
+      _adoptProfile(p);
+      _profileUpdatesController.add(ProfileUpdate(event.conversationId, p));
+    } on Object {
+      // Malformed payload — ignore.
+    }
+  }
+
+  /// Keep [currentHuman] in step with the signed-in human's own profile.
+  void _adoptProfile(HumanProfile p) {
+    final me = _currentHuman;
+    if (me == null || me.id != p.id) return;
+    _currentHuman = HumanSession(
+      id: p.id,
+      displayName: p.displayName.isEmpty ? me.displayName : p.displayName,
+      avatarUrl: p.avatarUrl,
+    );
   }
 
   /// Handle `message.received` — parse and forward to [messages],
@@ -848,6 +947,78 @@ class OpenHumanClient {
     return AnswerResult.refused(body);
   }
 
+  // ── The signed-in human's own profile ─────────────────────────
+
+  /// An absolute URL for [url]: server paths (`/v1/avatars/…`) are
+  /// resolved against the server this client talks to.
+  String? resolveUrl(String? url) {
+    if (url == null || url.isEmpty) return null;
+    if (url.startsWith('/')) {
+      final base = _baseUrl;
+      return base == null ? null : '$base$url';
+    }
+    return url;
+  }
+
+  /// `GET /v1/me`.
+  Future<HumanProfile> getMe() async {
+    final p = HumanProfile.fromJson(await _getJson('/v1/me'));
+    _adoptProfile(p);
+    return p;
+  }
+
+  /// `PATCH /v1/me`: change what is given; `clearAvatar` goes back to the
+  /// initials avatar. Throws with the server's reason when refused (see
+  /// [errorReason]).
+  Future<HumanProfile> updateMe({
+    String? displayName,
+    String? title,
+    String? bio,
+    String? avatarUrl,
+    bool clearAvatar = false,
+  }) async {
+    final p = HumanProfile.fromJson(
+      await _sendJson('/v1/me', method: 'PATCH', body: {
+        if (displayName != null) 'display_name': displayName,
+        if (title != null) 'title': title,
+        if (bio != null) 'bio': bio,
+        if (avatarUrl != null) 'avatar_url': avatarUrl,
+        if (clearAvatar) 'avatar_url': null,
+      }),
+    );
+    _adoptProfile(p);
+    return p;
+  }
+
+  /// `POST /v1/me/avatar`: the image bytes (PNG, JPEG, GIF or WebP, at
+  /// most 1 MiB). Returns the profile with its new `avatarUrl`.
+  Future<HumanProfile> uploadAvatar(Uint8List bytes, {String? mime}) async {
+    final r = await _request(
+      'POST',
+      '/v1/me/avatar',
+      body: bytes,
+      contentType: mime ?? 'application/octet-stream',
+      timeout: const Duration(minutes: 2),
+    );
+    if (r.$1 >= 400) {
+      throw HttpException(
+        'POST /v1/me/avatar failed with ${r.$1}: ${utf8.decode(r.$2, allowMalformed: true)}',
+      );
+    }
+    final p = HumanProfile.fromJson(_decodeObject(r.$2));
+    _adoptProfile(p);
+    return p;
+  }
+
+  /// `DELETE /v1/me/avatar`.
+  Future<HumanProfile> deleteAvatar() async {
+    final p = HumanProfile.fromJson(
+      await _sendJson('/v1/me/avatar', method: 'DELETE'),
+    );
+    _adoptProfile(p);
+    return p;
+  }
+
   /// The files this key owns: uploads and the outputs it answered with.
   Future<List<StoredFileInfo>> listFiles() async {
     final j = await _getJson('/v1/files');
@@ -1053,6 +1224,7 @@ class OpenHumanClient {
     _asyncInvocationsController.close();
     _errorsController.close();
     _rawEventsController.close();
+    _profileUpdatesController.close();
 
     _connection.dispose();
   }

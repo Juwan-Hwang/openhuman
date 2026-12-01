@@ -419,6 +419,33 @@ impl IdentityRepository for PostgresStore {
         })
     }
 
+    async fn update_human_profile(
+        &self,
+        id: &str,
+        patch: &crate::model::identity::HumanProfilePatch,
+    ) -> Option<HumanIdentity> {
+        let mut h = self.get_human_inner(id).await?;
+        patch.apply(&mut h);
+        let r = sqlx::query(
+            "UPDATE identities SET display_name = $1, avatar_url = $2, metadata = $3, \
+             updated_at = now() WHERE id = $4",
+        )
+        .bind(&h.display_name)
+        .bind(&h.avatar_url)
+        .bind(serde_json::to_value(&h.metadata).unwrap_or_default())
+        .bind(id)
+        .execute(&*self.pool)
+        .await;
+        match r {
+            Ok(r) if r.rows_affected() > 0 => self.get_human_inner(id).await,
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!("update_human_profile({id}) failed: {e}");
+                None
+            }
+        }
+    }
+
     async fn set_human_status(&self, id: &str, status: HumanStatus) -> bool {
         let status_str = match status {
             HumanStatus::Online => "online",
@@ -2075,7 +2102,7 @@ impl crate::storage::traits::FileRepository for PostgresStore {
             "DELETE FROM files f WHERE EXISTS (
                  SELECT 1 FROM (
                      SELECT id, SUM(octet_length(bytes)) OVER (ORDER BY created_at DESC, id DESC) AS running
-                     FROM files
+                     FROM files WHERE purpose <> 'avatar'
                  ) s WHERE s.id = f.id AND s.running > $1)",
         )
         .bind(files_max_bytes_total())

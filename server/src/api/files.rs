@@ -41,6 +41,10 @@ pub fn check_caller_purpose(purpose: &str) -> Result<(), String> {
             "purpose \"{OUTPUT_PURPOSE}\" is reserved for files the seat produces"
         ));
     }
+    // Avatars are served without a key too; only POST /v1/me/avatar makes them.
+    if purpose == crate::api::me::AVATAR_PURPOSE {
+        return Err("purpose \"avatar\" is reserved; use POST /v1/me/avatar".to_string());
+    }
     Ok(())
 }
 
