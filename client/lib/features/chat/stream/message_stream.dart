@@ -140,6 +140,9 @@ List<StreamItem> buildItems(List<types.Message> newestFirst, {String? meId}) {
         out.add(StreamItem(files: [m]));
       }
     } else if (m is types.TextMessage) {
+      // Nothing to show (an agent turn that was only harness blocks):
+      // an empty row would draw as a blank grey block.
+      if (m.text.trim().isEmpty && taskOf(m) == null) continue;
       // My answer to a task: the files go first, the words after.
       if (last != null && last.text == null && near && taskOf(m) == null) {
         last.text = m;
@@ -615,6 +618,7 @@ class _Body extends StatelessWidget {
           mentions: mentions,
         ),
     ];
+    if (parts.isEmpty) return const SizedBox.shrink();
     if (parts.length == 1) return parts.first;
     return Column(
       crossAxisAlignment:

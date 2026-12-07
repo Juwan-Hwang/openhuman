@@ -61,6 +61,19 @@ void main() {
       expect(rows.map((r) => r.head), [true, true, true]);
     });
 
+    test('an empty message is left out of the stream', () {
+      final rows = buildItems([
+        _m('b', 'a', t0.add(const Duration(minutes: 1))),
+        types.TextMessage(
+          id: 'empty',
+          author: const types.User(id: 'a'),
+          text: '  ',
+          createdAt: t0.millisecondsSinceEpoch,
+        ),
+      ]);
+      expect(rows.map((r) => r.id), ['b']);
+    });
+
     test('a new calendar day breaks the stream', () {
       final rows = buildItems([
         _m('b', 'a', t0.add(const Duration(days: 1))),
