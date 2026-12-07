@@ -18,6 +18,7 @@ import '../../core/files_io.dart';
 import '../../core/people.dart';
 import '../../core/profile.dart';
 import '../../core/sdk_provider.dart';
+import '../../core/session.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/controls.dart';
 import '../../widgets/glyphs.dart';
@@ -50,6 +51,29 @@ class _ProfileSheetState extends ConsumerState<ProfileSheet> {
     super.initState();
     // Fresh from the server each time the sheet opens.
     ref.read(myProfileProvider.notifier).load();
+  }
+
+  Future<void> _signOut() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('退出登录'),
+        content: const Text('退出后需要重新输入密钥才能登录。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey('profile-sign-out-confirm'),
+            onPressed: () => Navigator.of(c).pop(true),
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await signOut(context, ref);
   }
 
   @override
@@ -296,6 +320,14 @@ class _ProfileSheetState extends ConsumerState<ProfileSheet> {
             expand: true,
             busy: _saving,
             onTap: _dirty(profile, session) ? _save : null,
+          ),
+          const SizedBox(height: Sp.x3),
+          DkButton(
+            key: const ValueKey('profile-sign-out'),
+            label: '退出登录',
+            kind: DkButtonKind.danger,
+            expand: true,
+            onTap: _saving ? null : _signOut,
           ),
         ],
       ),

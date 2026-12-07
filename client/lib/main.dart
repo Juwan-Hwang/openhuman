@@ -7,11 +7,11 @@ library;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/app.dart';
 
 import 'core/notification_service.dart';
+import 'core/session.dart';
 import 'core/platform/files_platform.dart';
 import 'core/tray_service.dart';
 
@@ -34,7 +34,7 @@ void main() async {
   };
 
   runApp(
-    const ProviderScope(
+    const SessionRoot(
       child: OpenHumanApp(),
     ),
   );
