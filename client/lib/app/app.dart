@@ -7,6 +7,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
+
+import '../core/sdk_provider.dart';
 import 'appearance.dart';
 import 'routes.dart';
 import '../widgets/window_chrome.dart';
@@ -34,6 +37,36 @@ class _OpenHumanAppState extends ConsumerState<OpenHumanApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  DateTime? _backgroundedAt;
+
+  /// Coming back from the background: the phone may have quietly killed
+  /// the socket while the app slept, and the backoff timer may have been
+  /// frozen at its longest wait. Reconnect at once instead of making the
+  /// user restart the app.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _backgroundedAt ??= DateTime.now();
+      return;
+    }
+    if (state != AppLifecycleState.resumed) return;
+    final away = _backgroundedAt == null
+        ? Duration.zero
+        : DateTime.now().difference(_backgroundedAt!);
+    _backgroundedAt = null;
+    final client = ref.read(openHumanClientProvider);
+    final st = client.currentState;
+    if (st == oh.ConnectionState.idle ||
+        st == oh.ConnectionState.disconnected) {
+      return; // never connected, or signed out on purpose
+    }
+    if (st != oh.ConnectionState.connected ||
+        away >= const Duration(seconds: 30)) {
+      client.reconnectNow();
+    }
   }
 
   @override

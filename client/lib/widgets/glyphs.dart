@@ -211,7 +211,9 @@ class _GlyphPainter extends CustomPainter {
         line(12, 7.8, 12, 12.8);
         dot(12, 16, 1.2);
       case Glyph.retry:
-        arc(12, 12, 7, -pi * 0.35, pi * 1.65);
+        // Clockwise, ending at the head: the stroke runs into the arrow
+        // rather than away from it.
+        arc(12, 12, 7, 0, pi * 1.65);
         poly([15.8, 3.6, 17.8, 6.2, 14.9, 7.9]);
       case Glyph.offline:
         // A plug pulled from its socket.

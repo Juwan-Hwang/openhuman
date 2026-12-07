@@ -410,7 +410,6 @@ class _ConversationSidebarState extends ConsumerState<ConversationSidebar> {
                             ),
                           ),
                           const Spacer(),
-                          const _ProfileButton(),
                           DkIconButton(
                             key: const ValueKey('open-files'),
                             glyph: Glyph.folder,
@@ -426,6 +425,8 @@ class _ConversationSidebarState extends ConsumerState<ConversationSidebar> {
                             glyphSize: Sz.glyphSm,
                             onTap: () => _openTrash(context),
                           ),
+                          // Me at the far edge, where people look for it.
+                          const _ProfileButton(),
                         ],
                       ),
                     ),

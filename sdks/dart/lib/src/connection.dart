@@ -235,6 +235,8 @@ class OpenHumanConnection {
   /// Internal connect — establishes the WebSocket and sets up listeners.
   Future<void> _doConnect() async {
     assert(_url != null && _apiKey != null);
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
 
     _setState(ConnectionState.connecting);
 
@@ -290,12 +292,45 @@ class OpenHumanConnection {
         '${_handshakeTimeout.inSeconds}s — retrying');
 
     _handshakeTimer = null;
-    await _socketSub?.cancel();
+    unawaited(_socketSub?.cancel());
     _socketSub = null;
-    await _channel?.sink.close();
-    _channel = null;
+    _closeChannel();
 
     _scheduleReconnect();
+  }
+
+  /// Drop the current socket without waiting on it.
+  ///
+  /// After the phone sleeps, the old TCP connection is often already dead
+  /// on the far side. Waiting for its close handshake then never ends, and
+  /// every reconnect queued behind it hangs on "正在重新连接" until the app
+  /// is killed. So the close is sent and forgotten, with a short deadline.
+  void _closeChannel() {
+    final ch = _channel;
+    _channel = null;
+    if (ch == null) return;
+    unawaited(ch.sink
+        .close()
+        .timeout(const Duration(seconds: 2), onTimeout: () {})
+        .catchError((Object _) {}));
+  }
+
+  /// Reconnect right away, skipping any backoff that is still counting
+  /// down. Called when the app comes back to the foreground, and by the
+  /// manual reconnect button.
+  Future<void> reconnectNow() async {
+    if (_url == null || _apiKey == null) return;
+    _userDisconnected = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _handshakeTimer?.cancel();
+    _handshakeTimer = null;
+    _reconnectAttempts = 0;
+    final sub = _socketSub;
+    _socketSub = null;
+    unawaited(sub?.cancel());
+    _closeChannel();
+    await _doConnect();
   }
 
   /// Build the WebSocket URI with `api_key` and optional `device_token` query parameter.
@@ -325,11 +360,10 @@ class OpenHumanConnection {
     _handshakeTimer = null;
     _reconnectAttempts = 0;
 
-    await _socketSub?.cancel();
+    unawaited(_socketSub?.cancel());
     _socketSub = null;
 
-    await _channel?.sink.close();
-    _channel = null;
+    _closeChannel();
 
     _setState(ConnectionState.disconnected);
   }
@@ -410,10 +444,9 @@ class OpenHumanConnection {
   Future<void> _doReconnect() async {
     if (_userDisconnected) return;
 
-    await _socketSub?.cancel();
+    unawaited(_socketSub?.cancel());
     _socketSub = null;
-    await _channel?.sink.close();
-    _channel = null;
+    _closeChannel();
 
     await _doConnect();
   }

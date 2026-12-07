@@ -325,6 +325,10 @@ class OpenHumanClient {
 
     // Set up event listeners before connecting so we don't miss
     // the `session.connected` event.
+    // A second connect (the reconnect button) must not stack a second
+    // listener, or every incoming message would be handled twice.
+    await _eventSub?.cancel();
+    await _stateSub?.cancel();
     _eventSub = _connection.events.listen(_dispatchEvent);
     _stateSub = _connection.connectionState.listen((_) {});
 
@@ -363,6 +367,9 @@ class OpenHumanClient {
   Future<void> disconnect() async {
     await _connection.disconnect();
   }
+
+  /// Reconnect now with the last address and key, skipping any backoff.
+  Future<void> reconnectNow() => _connection.reconnectNow();
 
   // ═════════════════════════════════════════════════════════════
   //  Event dispatch
