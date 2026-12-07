@@ -645,9 +645,17 @@ class _CreateRoomButton extends ConsumerWidget {
         onPicked?.call();
       }
     } catch (e) {
+      // A slow link can time out after the server already made the room:
+      // refresh the list so it shows up instead of looking lost.
+      ref.read(conversationListProvider.notifier).retry();
+      final slow = e.toString().contains('Timeout');
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('无法创建：$e')),
+          SnackBar(
+            content: Text(
+              slow ? '网络较慢，没等到服务器回应。群聊可能已经建好，请看列表。' : '无法创建群聊，请稍后再试',
+            ),
+          ),
         );
       }
     }
