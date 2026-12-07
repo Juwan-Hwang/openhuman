@@ -607,21 +607,28 @@ class OpenHumanClient {
   ///   "input": { ... }
   /// }
   /// ```
-  Future<void> invokeTool(
+  ///
+  /// Pass [invocationId] when the caller tracks the call: the result's
+  /// `invocation_id` is this id, so a card waiting on it can settle.
+  /// Returns the id used.
+  Future<String> invokeTool(
     String conversationId,
     String toolId,
     dynamic input, {
     String? text,
     String? target,
+    String? invocationId,
   }) async {
+    final id = invocationId ?? 'inv_${DateTime.now().microsecondsSinceEpoch}';
     _connection.invokeTool(
       conversationId: conversationId,
-      invocationId: 'inv_${DateTime.now().microsecondsSinceEpoch}',
+      invocationId: id,
       toolId: toolId,
       input: input,
       text: text,
       target: target,
     );
+    return id;
   }
 
   /// Send an `end.turn` message to the server.

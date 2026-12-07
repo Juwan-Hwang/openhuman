@@ -468,7 +468,7 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
     try {
       await ref
           .read(openHumanClientProvider)
-          .invokeTool(conversationId, _toolId, input);
+          .invokeTool(conversationId, _toolId, input, invocationId: invId);
     } catch (e) {
       if (!mounted) return;
       setState(() => _invocationId = null);
