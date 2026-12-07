@@ -105,6 +105,15 @@ pub fn looks_like_keepalive_pair(tool_name: &str, args: &serde_json::Value) -> b
 /// Only text that opens with Claude's lead-in is touched; then its trailer
 /// (if any) goes too, so the room sees exactly what the person typed.
 pub fn strip_interjection_leadin(text: &str) -> &str {
+    // WorkBuddy re-sends the person's line still in its envelope when it
+    // retries a turn: `<user_query>测试</user_query>`. Show the line only.
+    let t = text.trim();
+    if let Some(inner) = t
+        .strip_prefix("<user_query>")
+        .and_then(|r| r.strip_suffix("</user_query>"))
+    {
+        return inner.trim();
+    }
     // Reasonix 2.47.1 `/steer` (Ctrl+Enter): one bracketed line, then the text.
     if let Some(rest) = text.trim_start().strip_prefix(REASONIX_STEER_PREFIX) {
         return rest.trim_start();
@@ -134,8 +143,25 @@ pub const REASONIX_STEER_PREFIX: &str = "[Mid-turn steer queued by the user. Do 
 /// with no person behind them. Measured in real TUIs: Reasonix 2.47.1
 /// re-asks when a turn ended with no visible text. Matched by exact
 /// opening, never by a loose keyword in user text.
-pub const CLIENT_AUTO_PROMPTS: &[&str] =
-    &["The previous assistant response finished without any visible answer text."];
+pub const CLIENT_AUTO_PROMPTS: &[&str] = &[
+    "The previous assistant response finished without any visible answer text.",
+    // WorkBuddy's "test connection" probe when a model is added (measured
+    // 2026-12-07): nobody typed it, it must not land in the room.
+    "Reply with OK.",
+];
+
+/// A client's "that tool does not exist, retry" note after our keepalive
+/// call (WorkBuddy, measured 2026-12-07). It re-sends the old question with
+/// the note appended; it is the keepalive's answer, not new speech.
+pub fn is_tool_not_found_retry(raw: &str) -> bool {
+    raw.contains("data-role=\"error-recovery\"")
+        && raw.contains("Tool Not Found")
+        && (raw.contains(KEEPALIVE_ID_PREFIX)
+            || raw.contains(KEEPALIVE_FALLBACK_TOOL)
+            || KEEPALIVE_TOOL_WHITELIST
+                .iter()
+                .any(|t| raw.contains(&format!("named \"{t}\""))))
+}
 
 /// Is this (already unwrapped) user text a client's own auto prompt?
 pub fn is_client_auto_prompt(text: &str) -> bool {
@@ -158,6 +184,16 @@ mod interjection_tests {
         let zc: Vec<String> = vec!["Bash".into(), "TodoRead".into()];
         assert_eq!(keepalive_tool_for(&zc, 5), "TodoRead");
         assert_eq!(keepalive_tool_for(&[], 0), KEEPALIVE_FALLBACK_TOOL);
+    }
+
+    #[test]
+    fn workbuddy_probe_and_envelope() {
+        assert!(is_client_auto_prompt("Reply with OK."));
+        assert_eq!(strip_interjection_leadin("<user_query>测试</user_query>"), "测试");
+        assert!(is_tool_not_found_retry(
+            "<user_query>测试</user_query>\n<system-reminder data-role=\"error-recovery\">\n## Model error retry: Tool Not Found\n\nYou attempted to call a tool named \"ohka_noop\" but it does not exist"
+        ));
+        assert!(!is_tool_not_found_retry("<user_query>测试</user_query>"));
     }
 
     #[test]

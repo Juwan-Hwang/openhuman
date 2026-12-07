@@ -170,6 +170,27 @@ pub async fn room_chat_completions(
                 return false;
             }
         } else {
+            // A "no such tool" retry after our keepalive is not speech:
+            // the client is only re-asking its old question.
+            let tail_text: String = msg
+                .metadata
+                .get("raw_tail")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.last())
+                .and_then(|m| m.get("content"))
+                .map(|c| match c {
+                    Value::String(s) => s.clone(),
+                    Value::Array(parts) => parts
+                        .iter()
+                        .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    _ => String::new(),
+                })
+                .unwrap_or_default();
+            if segmenter::is_tool_not_found_retry(&tail_text) {
+                return false;
+            }
             // Interjections arrive with a client lead-in — strip it (§6.4).
             let raw = msg.content.as_text().unwrap_or("").to_string();
             let stripped = segmenter::strip_interjection_leadin(&raw)
