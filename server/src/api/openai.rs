@@ -1374,6 +1374,14 @@ pub async fn chat_completions(
 
     let is_meta_request = agent_purpose != "conversation";
 
+    // A client's connection test ("Reply with OK.", sent by WorkBuddy when a
+    // model is added) is answered on the spot: forwarding it opens a stray
+    // chat on the human's phone that nobody is waiting on.
+    if is_connection_probe(&req) {
+        tracing::info!("Connection probe detected — auto-answering OK");
+        return handle_meta_request(req, "connection_test");
+    }
+
     if is_meta_request {
         tracing::info!(
             agent_purpose = %agent_purpose,
@@ -2145,6 +2153,29 @@ async fn handle_async(
 /// These requests are internal to WorkBuddy's workflow — they generate
 /// session titles, intent classifications, etc. We auto-respond with
 /// a minimal reply so WorkBuddy doesn't block waiting for human input.
+/// A one-message connection test with no tools: the only non-system
+/// message is a user message that is exactly a known client probe.
+pub(crate) fn is_connection_probe(req: &ChatCompletionRequest) -> bool {
+    use crate::openai_compat::ChatRole;
+    let has_tools = req
+        .tools
+        .as_ref()
+        .and_then(|t| t.as_array())
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    if has_tools {
+        return false;
+    }
+    let turns: Vec<_> = req
+        .messages
+        .iter()
+        .filter(|m| m.role != ChatRole::System)
+        .collect();
+    turns.len() == 1
+        && turns[0].role == ChatRole::User
+        && turns[0].content.to_text().trim() == "Reply with OK."
+}
+
 pub(crate) fn handle_meta_request(req: ChatCompletionRequest, purpose: &str) -> Response {
     // Meta answers are synthesized on the spot; echo the caller's own
     // model name back, as a real model endpoint would.
@@ -2174,6 +2205,7 @@ pub(crate) fn handle_meta_request(req: ChatCompletionRequest, purpose: &str) -> 
             }))
             .unwrap_or_else(|_| r#"{"isNewTopic":true,"title":"New conversation"}"#.to_string())
         }
+        "connection_test" => "OK".to_string(),
         _ => "ok".to_string(),
     };
 
@@ -3365,6 +3397,26 @@ mod tests {
             h("ai-sdk/openai-compatible/1.0 ai-sdk/provider-utils/3").as_deref(),
             None
         );
+    }
+
+    #[test]
+    fn workbuddy_connection_probe_is_answered_locally() {
+        let probe = request(json!({
+            "messages": [{"role": "user", "content": "Reply with OK."}]
+        }));
+        assert!(is_connection_probe(&probe));
+        let real = request(json!({
+            "messages": [{"role": "user", "content": "测试"}]
+        }));
+        assert!(!is_connection_probe(&real));
+        let later = request(json!({
+            "messages": [
+                {"role": "user", "content": "Reply with OK."},
+                {"role": "assistant", "content": "OK"},
+                {"role": "user", "content": "Reply with OK."}
+            ]
+        }));
+        assert!(!is_connection_probe(&later));
     }
 
     #[test]
