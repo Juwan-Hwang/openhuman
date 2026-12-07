@@ -471,11 +471,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           active: _showRuntimePanel && !fit.isCompact,
           onTap: _toggleRuntime,
         ),
-        _Action(
-          glyph: Glyph.link,
-          label: '分享联系方式',
-          onTap: () => ShareSheet.show(context),
-        ),
+        // Caller keys reach *me* one-to-one; in a group this button read
+        // as "invite someone into this group", so groups don't show it
+        // (a group's own AI access lives in its settings).
+        if (!isGroup)
+          _Action(
+            glyph: Glyph.link,
+            label: '分享联系方式',
+            onTap: () => ShareSheet.show(context),
+          ),
       ],
     );
 
