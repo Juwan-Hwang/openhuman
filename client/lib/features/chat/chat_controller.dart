@@ -34,6 +34,7 @@ import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
 import '../../core/sdk_provider.dart';
 import '../../core/tasks.dart';
+import '../../core/room_tools.dart';
 import 'message_adapter.dart';
 
 /// Where a task stands, beyond what its card can work out from the clock.
@@ -221,8 +222,7 @@ class ChatController extends StateNotifier<List<types.Message>> {
   int _newestUnconfirmed(List<types.Message> bucket) => bucket.indexWhere(
         (m) =>
             m.author.id == _humanUser.id &&
-            (m.status == types.Status.sent ||
-                m.status == types.Status.sending),
+            (m.status == types.Status.sent || m.status == types.Status.sending),
       );
 
   void _fail(String conversationId, String why) {
@@ -264,6 +264,14 @@ class ChatController extends StateNotifier<List<types.Message>> {
             m is types.TextMessage &&
             m.text == data.text,
       );
+      // A tool call I sent from a card: the room's copy takes its place.
+      final call = roomToolCallOf(data.text);
+      if (call != null) {
+        bucket.removeWhere((m) {
+          final d = m.metadata?[kToolDraft];
+          return d is Map && d['invocation'] == call.invocationId;
+        });
+      }
     } else {
       // They wrote again: the turn is open again.
       final ended = _ref.read(turnEndedProvider);
@@ -414,6 +422,53 @@ class ChatController extends StateNotifier<List<types.Message>> {
       ),
     );
     _deliver(conversationId, messageId, m.text);
+  }
+
+  /// Open a tool call card in a room's timeline, for [tool] (its
+  /// declaration: name, description, schema when known) on the caller
+  /// session [target]. The card holds the form; nothing is sent yet.
+  String addToolDraft(
+    String roomId, {
+    required Map<String, dynamic> tool,
+    String? target,
+    String? callerName,
+  }) {
+    final id = 'tooldraft_${DateTime.now().microsecondsSinceEpoch}';
+    final bucket = _byConversation.putIfAbsent(roomId, () => []);
+    bucket.insert(
+      0,
+      types.TextMessage(
+        author: _humanUser,
+        createdAt: DateTime.now().millisecondsSinceEpoch,
+        id: id,
+        text: '',
+        metadata: {
+          kToolDraft: {
+            'room': roomId,
+            'tool': tool,
+            'target': target,
+            'caller': callerName,
+          },
+        },
+      ),
+    );
+    _publish(roomId);
+    return id;
+  }
+
+  /// The card's call went out as [invocationId].
+  void markToolDraftSent(String roomId, String draftId, String invocationId) {
+    _replace(roomId, draftId, (m) {
+      final d = Map<String, dynamic>.from(m.metadata?[kToolDraft] as Map);
+      d['invocation'] = invocationId;
+      return m.copyWith(metadata: {...?m.metadata, kToolDraft: d});
+    });
+  }
+
+  /// Close a card that was never sent.
+  void removeToolDraft(String roomId, String draftId) {
+    _byConversation[roomId]?.removeWhere((m) => m.id == draftId);
+    _publish(roomId);
   }
 
   /// Tell the other person's tool I am done for now (`end.turn`).

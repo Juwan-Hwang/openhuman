@@ -33,6 +33,11 @@ const kFailure = 'failure';
 /// Metadata key marking a message of mine as the answer to a task.
 const kAnswerOf = 'answerOf';
 
+/// Metadata key of a group tool call I am filling in (a local card in the
+/// timeline): `room`, `tool` (its declaration), `target`, `caller`, and
+/// `invocation` once it was sent.
+const kToolDraft = 'toolDraft';
+
 types.User _author(String id, String? name, types.User me) => id == me.id
     ? me
     : types.User(id: id, firstName: name ?? id, role: types.Role.user);

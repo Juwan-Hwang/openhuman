@@ -34,6 +34,7 @@ import '../../widgets/phone_stack.dart';
 import 'shortcuts_sheet.dart';
 import 'message_adapter.dart';
 import 'share_sheet.dart';
+import 'agent_runtime_panel.dart' show absorbedToolResultsProvider;
 import 'details_panel.dart';
 import 'chat_controller.dart';
 import 'conversation_sidebar.dart';
@@ -415,6 +416,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final headcount = isGroup && activeConvId != null
         ? ref.watch(roomHeadcountProvider(activeConvId))
         : null;
+    final absorbed =
+        isGroup ? ref.watch(absorbedToolResultsProvider) : const <String>{};
     final removedFromRoom = isGroup &&
         activeConvId != null &&
         ref.watch(removedRoomsProvider).contains(activeConvId);
@@ -515,7 +518,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       ),
                     Expanded(
                       child: MessageStream(
-                        messages: messages,
+                        // A tool's result in a room sits inside its call's
+                        // card, not again as a message.
+                        messages: absorbed.isEmpty
+                            ? messages
+                            : [
+                                for (final m in messages)
+                                  if (!absorbed.contains(m.id)) m,
+                              ],
                         meId: humanUser.id,
                         mentions: mentionNames,
                         waitingOnMe: waitingOnMe,

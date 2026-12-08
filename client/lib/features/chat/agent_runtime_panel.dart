@@ -10,12 +10,14 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'tool_form.dart';
 import 'tool_labels.dart';
 import 'package:openhuman_client/app/theme.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
+import '../../core/room_tools.dart';
 import '../../core/sdk_provider.dart';
 
 // ═══════════════════════════════════════════════════════════════
@@ -24,15 +26,39 @@ import '../../core/sdk_provider.dart';
 
 /// A pending tool invocation result, tracked by invocation_id.
 class ToolInvocationState {
-  ToolInvocationState(
-      {required this.toolId, required this.toolName, this.status = 'pending'});
+  ToolInvocationState({
+    required this.toolId,
+    required this.toolName,
+    this.status = 'pending',
+    this.roomId,
+    this.target,
+    this.callerName,
+    this.input,
+  });
 
   final String toolId;
   final String toolName;
   String status; // 'pending', 'success', 'error', 'timeout'
   dynamic output;
   String? error;
+
+  /// Group calls: the room, the caller session it runs on, and what it
+  /// was given.
+  final String? roomId;
+  final String? target;
+  final String? callerName;
+  final dynamic input;
+
+  /// The room echoed the call back as a message: the server took it.
+  bool echoed = false;
+
+  bool get settled => status != 'pending';
 }
+
+/// Room messages that were a tool's result and now sit inside the call's
+/// card, so the timeline does not show them twice.
+final absorbedToolResultsProvider =
+    StateProvider<Set<String>>((ref) => const {});
 
 /// Provider tracking pending tool invocations.
 final toolInvocationsProvider = StateNotifierProvider<ToolInvocationNotifier,
@@ -43,33 +69,188 @@ final toolInvocationsProvider = StateNotifierProvider<ToolInvocationNotifier,
 class ToolInvocationNotifier
     extends StateNotifier<Map<String, ToolInvocationState>> {
   ToolInvocationNotifier(this._ref) : super(const {}) {
-    _sub = _ref.read(openHumanClientProvider).toolResults.listen(_onResult);
+    final client = _ref.read(openHumanClientProvider);
+    _sub = client.toolResults.listen(_onResult);
+    _msgSub = client.messages.listen(_onMessage);
+    _rawSub = client.rawEvents.listen(_onRaw);
   }
 
   final Ref _ref;
   late final StreamSubscription<oh.ToolResultData> _sub;
+  late final StreamSubscription<oh.MessageReceivedData> _msgSub;
+  late final StreamSubscription<oh.OpenHumanEvent> _rawSub;
 
   void _onResult(oh.ToolResultData result) {
-    final invocations = Map<String, ToolInvocationState>.from(state);
-    final existing = invocations[result.invocationId];
-    if (existing != null) {
-      existing.status = result.status;
-      existing.output = result.output;
-      existing.error = result.error;
-      state = invocations;
+    settle(
+      result.invocationId,
+      result.status,
+      output: result.output,
+      error: result.error,
+    );
+  }
+
+  void addPending(
+    String invocationId,
+    String toolId,
+    String toolName, {
+    String? roomId,
+    String? target,
+    String? callerName,
+    dynamic input,
+  }) {
+    state = {
+      ...state,
+      invocationId: ToolInvocationState(
+        toolId: toolId,
+        toolName: toolName,
+        roomId: roomId,
+        target: target,
+        callerName: callerName,
+        input: input,
+      ),
+    };
+  }
+
+  /// The call ended: its card settles on this.
+  void settle(String invocationId, String status,
+      {dynamic output, String? error}) {
+    final existing = state[invocationId];
+    if (existing == null) return;
+    existing.status = status;
+    existing.output = output;
+    existing.error = error;
+    state = Map<String, ToolInvocationState>.from(state);
+  }
+
+  // ── Group calls ──
+  //
+  // A room has no `tool.result` event: the call is posted into the room
+  // as a message, and the caller's result comes back as a room message
+  // carrying the call id in its metadata (only the room log endpoint
+  // shows metadata). So when an AI speaks in a room with a call still
+  // open, the log is read and the result matched by id.
+
+  final Set<String> _scanning = {};
+  final Set<String> _rescan = {};
+
+  void _onMessage(oh.MessageReceivedData m) {
+    final call = roomToolCallOf(m.text);
+    if (call != null) {
+      final s = state[call.invocationId];
+      if (s != null && !s.echoed) {
+        s.echoed = true;
+        state = Map<String, ToolInvocationState>.from(state);
+      }
+      return;
+    }
+    if (m.senderType != 'agent') return;
+    if (_pendingIn(m.conversationId).isEmpty) return;
+    unawaited(scanRoom(m.conversationId));
+  }
+
+  Iterable<MapEntry<String, ToolInvocationState>> _pendingIn(String roomId) =>
+      state.entries.where((e) => e.value.roomId == roomId && !e.value.settled);
+
+  /// The server refused a room call before posting it.
+  void _onRaw(oh.OpenHumanEvent e) {
+    if (e.eventType != 'error') return;
+    final code = e.data['code'] as String? ?? '';
+    const refusals = {
+      'tool_not_found',
+      'target_not_found',
+      'target_required',
+      'owner_only',
+      'not_a_member',
+    };
+    if (!refusals.contains(code)) return;
+    // The newest call here the room has not echoed yet.
+    final open =
+        _pendingIn(e.conversationId).where((x) => !x.value.echoed).toList();
+    if (open.isEmpty) return;
+    settle(
+      open.last.key,
+      'error',
+      error: serverNotice(code, e.data['message'] as String? ?? ''),
+    );
+  }
+
+  /// A call seen in history (or on another member's screen): track it so
+  /// its card can settle from the log too.
+  void watchRoomCall(String roomId, String invocationId, String toolId,
+      {dynamic input}) {
+    if (state.containsKey(invocationId)) return;
+    addPending(invocationId, toolId, toolId, roomId: roomId, input: input);
+    state[invocationId]!.echoed = true;
+    unawaited(scanRoom(roomId));
+  }
+
+  /// Read the room log and settle every open call whose result is in it.
+  Future<void> scanRoom(String roomId) async {
+    if (_scanning.contains(roomId)) {
+      _rescan.add(roomId);
+      return;
+    }
+    _scanning.add(roomId);
+    try {
+      do {
+        _rescan.remove(roomId);
+        final res =
+            await _ref.read(openHumanClientProvider).fetchRoomMessages(roomId);
+        if (!mounted) return;
+        _match(roomId, (res['messages'] as List?) ?? const []);
+      } while (_rescan.contains(roomId));
+    } catch (e) {
+      debugPrint('[Tools] room log read failed: $e');
+    } finally {
+      _scanning.remove(roomId);
     }
   }
 
-  void addPending(String invocationId, String toolId, String toolName) {
-    state = {
-      ...state,
-      invocationId: ToolInvocationState(toolId: toolId, toolName: toolName),
-    };
+  void _match(String roomId, List<dynamic> log) {
+    final open = Map.fromEntries(_pendingIn(roomId));
+    if (open.isEmpty) return;
+    final absorbed = <String>{};
+    for (final raw in log) {
+      if (raw is! Map) continue;
+      final meta = (raw['metadata'] as Map?) ?? const {};
+      if (meta['openai_role'] != 'tool') continue;
+      final callId = meta['tool_call_id'] as String?;
+      var id = callId != null && open.containsKey(callId) ? callId : null;
+      // A client that rewrote the call id: pair by tool name when only
+      // one call of that tool is open.
+      if (id == null) {
+        final tool = meta['echo_tool'] as String?;
+        final same = open.entries.where((e) => e.value.toolId == tool).toList();
+        if (tool != null && same.length == 1) id = same.single.key;
+      }
+      if (id == null) continue;
+      final text = raw['text'] as String? ?? '';
+      dynamic output = text;
+      try {
+        final t = text.trim();
+        if (t.startsWith('{') || t.startsWith('[')) output = jsonDecode(t);
+      } on FormatException {
+        // Plain text stays text.
+      }
+      settle(id, 'success', output: output);
+      open.remove(id);
+      final mid = raw['id'];
+      if (mid is String) absorbed.add(mid);
+      if (open.isEmpty) break;
+    }
+    if (absorbed.isNotEmpty) {
+      _ref.read(absorbedToolResultsProvider.notifier).state = {
+        ..._ref.read(absorbedToolResultsProvider),
+        ...absorbed,
+      };
+    }
   }
 
   @override
   void dispose() {
     _sub.cancel();
+    _msgSub.cancel();
+    _rawSub.cancel();
     super.dispose();
   }
 }
@@ -149,9 +330,8 @@ class _ToolCard extends ConsumerStatefulWidget {
 
 class _ToolCardState extends ConsumerState<_ToolCard> {
   bool _expanded = false;
-  bool _showOptional = false;
-  final Map<String, TextEditingController> _controllers = {};
-  final Map<String, bool> _boolValues = {};
+  late final ToolFormController _form =
+      ToolFormController(toolSchemaOf(widget.capability) ?? const {});
   String? _invocationId;
 
   String get _toolName =>
@@ -164,8 +344,8 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
   String get _toolGloss {
     // The section is already headed 工具: only a real category adds news.
     final category = toolCategory(_toolName);
-    final total = _properties.length;
-    final needed = _required.length;
+    final total = _form.properties.length;
+    final needed = _form.required.length;
     final ask = total == 0
         ? ''
         : needed == 0
@@ -175,33 +355,26 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
         .join(' · ');
   }
 
-  Map<String, dynamic>? get _inputSchema =>
-      widget.capability['input_schema'] as Map<String, dynamic>?;
+  @override
+  void initState() {
+    super.initState();
+    // The execute button follows what is filled in.
+    _form.addListener(_changed);
+  }
 
-  Map<String, dynamic> get _properties =>
-      (_inputSchema?['properties'] as Map<String, dynamic>?) ?? {};
-
-  List<String> get _required =>
-      (_inputSchema?['required'] as List<dynamic>?)
-          ?.map((e) => e.toString())
-          .toList() ??
-      [];
+  void _changed() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void dispose() {
-    for (final c in _controllers.values) {
-      c.dispose();
-    }
+    _form.removeListener(_changed);
+    _form.dispose();
     super.dispose();
-  }
-
-  TextEditingController _controllerFor(String name) {
-    return _controllers.putIfAbsent(name, () => TextEditingController());
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = widget.theme;
     final category = widget.capability['category'] as String?;
     final invocations = ref.watch(toolInvocationsProvider);
     final connected = ref.watch(connectionStateProvider).valueOrNull ==
@@ -278,7 +451,7 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
                     ),
                   ),
                   if (invState != null) ...[
-                    _StatusDot(status: invState.status),
+                    ToolStatusDot(status: invState.status),
                     const SizedBox(width: 6),
                   ],
                   AnimatedRotation(
@@ -303,7 +476,7 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ..._buildFormFields(theme),
+                  ToolForm(controller: _form),
                   const SizedBox(height: 12),
                   // Execute button. Disabled while the socket is down,
                   // with the reason on the button rather than discovered
@@ -319,7 +492,7 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
                   // Result
                   if (invState != null) ...[
                     const SizedBox(height: 12),
-                    _ResultView(state: invState, theme: theme),
+                    ToolResultView(state: invState),
                   ],
                 ],
               ),
@@ -330,77 +503,11 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
     );
   }
 
-  // ── Build form fields from JSON Schema properties ──
-
-  List<Widget> _buildFormFields(ThemeData theme) {
-    final properties = _properties;
-    if (properties.isEmpty) {
-      return [
-        Text('无参数', style: Ty.small.copyWith(color: Dk.t2)),
-      ];
-    }
-
-    Widget field(String name, Map<String, dynamic> def) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: _FormField(
-          name: name,
-          type: def['type'] as String? ?? 'string',
-          description: def['description'] as String?,
-          enumValues: (def['enum'] as List?)?.map((e) => e.toString()).toList(),
-          isRequired: _required.contains(name),
-          controller: _controllerFor(name),
-          boolValue: _boolValues[name],
-          onBoolChanged: (v) => setState(() => _boolValues[name] = v),
-          onChanged: () => setState(() {}),
-          theme: theme,
-        ),
-      );
-    }
-
-    // Required first and always visible; everything else is tucked away.
-    // A tool with a dozen optional knobs reads as a wall of boxes otherwise,
-    // and most of them are never touched.
-    final required = properties.entries
-        .where((e) => _required.contains(e.key))
-        .map((e) => field(e.key, e.value as Map<String, dynamic>))
-        .toList();
-
-    final optional =
-        properties.entries.where((e) => !_required.contains(e.key)).toList();
-
-    if (optional.isEmpty) return required;
-
-    return [
-      ...required,
-      const SizedBox(height: 2),
-      _OptionalSection(
-        count: optional.length,
-        expanded: _showOptional,
-        onToggle: () => setState(() => _showOptional = !_showOptional),
-        theme: theme,
-        child: Column(
-          children: optional
-              .map((e) => field(e.key, e.value as Map<String, dynamic>))
-              .toList(),
-        ),
-      ),
-    ];
-  }
-
   bool _canExecute() {
     // Try to get conversationId from the provider, or from SDK's active list.
     final convId = widget.conversationId ?? _sdkConversationId();
     if (convId == null) return false;
-    for (final name in _required) {
-      final def = _properties[name];
-      if (def == null) continue;
-      final type = def['type'] as String? ?? 'string';
-      if (type == 'boolean') continue;
-      final val = _controllerFor(name).text.trim();
-      if (val.isEmpty) return false;
-    }
-    return true;
+    return _form.canSubmit;
   }
 
   String? _sdkConversationId() {
@@ -422,37 +529,12 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
       return;
     }
 
-    // Build input map
-    final input = <String, dynamic>{};
-    for (final entry in _properties.entries) {
-      final name = entry.key;
-      final def = entry.value as Map<String, dynamic>;
-      final type = def['type'] as String? ?? 'string';
-
-      if (type == 'boolean') {
-        input[name] = _boolValues[name] ?? false;
-      } else if (type == 'integer' || type == 'number') {
-        final text = _controllerFor(name).text.trim();
-        if (text.isNotEmpty) {
-          input[name] =
-              type == 'integer' ? int.tryParse(text) : double.tryParse(text);
-        }
-      } else if (type == 'array') {
-        // Arrays are entered as comma-separated values
-        final text = _controllerFor(name).text.trim();
-        if (text.isNotEmpty) {
-          input[name] = text
-              .split(',')
-              .map((e) => e.trim())
-              .where((e) => e.isNotEmpty)
-              .toList();
-        }
-      } else {
-        final text = _controllerFor(name).text.trim();
-        if (text.isNotEmpty) {
-          input[name] = text;
-        }
-      }
+    final Map<String, dynamic> input;
+    try {
+      input = _form.buildInput();
+    } on FormatException {
+      _showError('JSON 无效');
+      return;
     }
 
     final invId = 'inv_${DateTime.now().microsecondsSinceEpoch}';
@@ -506,342 +588,6 @@ class _ToolCardState extends ConsumerState<_ToolCard> {
       'search' => Icons.search_rounded,
       _ => Icons.extension_outlined,
     };
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════
-//  Form Field — renders the right input widget per schema type
-// ═══════════════════════════════════════════════════════════════
-
-/// Holds a tool's optional parameters out of the way.
-///
-/// A disclosure rather than a second expansion level of the card — the
-/// required fields stay put above it.
-class _OptionalSection extends StatelessWidget {
-  const _OptionalSection({
-    required this.count,
-    required this.expanded,
-    required this.onToggle,
-    required this.child,
-    required this.theme,
-  });
-
-  final int count;
-  final bool expanded;
-  final VoidCallback onToggle;
-  final Widget child;
-  final ThemeData theme;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          onTap: onToggle,
-          borderRadius: BorderRadius.circular(Rd.sm),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(
-              children: [
-                Icon(
-                  expanded ? Icons.expand_less : Icons.expand_more,
-                  size: 16,
-                  color: Dk.t2,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  '可选参数（$count）',
-                  style: Ty.small.copyWith(
-                    fontSize: 11.5,
-                    color: Dk.t2,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (expanded) ...[
-          const SizedBox(height: 4),
-          child,
-        ],
-      ],
-    );
-  }
-}
-
-class _FormField extends StatelessWidget {
-  const _FormField({
-    required this.name,
-    required this.type,
-    required this.description,
-    required this.enumValues,
-    required this.isRequired,
-    required this.controller,
-    required this.boolValue,
-    required this.onBoolChanged,
-    required this.onChanged,
-    required this.theme,
-  });
-
-  final String name;
-  final String type;
-  final String? description;
-  final List<String>? enumValues;
-  final bool isRequired;
-  final TextEditingController controller;
-  final bool? boolValue;
-  final ValueChanged<bool> onBoolChanged;
-
-  /// Notified on every keystroke — lets the parent re-evaluate the
-  /// Execute button's enabled state (`_canExecute` depends on the
-  /// controller's text, which does not trigger rebuilds by itself).
-  final VoidCallback onChanged;
-  final ThemeData theme;
-
-  @override
-  Widget build(BuildContext context) {
-    final translated = parameterLabel(name);
-    final showsOriginal = translated != name;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Label row. The translated name leads; the schema name stays
-        // alongside it, since that is what the agent's own docs call it.
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Flexible(
-              child: Text(
-                translated,
-                style: Ty.small.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: Dk.t1,
-                ),
-              ),
-            ),
-            if (showsOriginal) ...[
-              const SizedBox(width: 6),
-              Text(
-                name,
-                style: Ty.small.copyWith(
-                  fontFamily: 'GeistMono',
-                  fontSize: 10,
-                  color: Dk.t2,
-                ),
-              ),
-            ],
-            const SizedBox(width: 6),
-            if (isRequired)
-              Text(
-                '必填',
-                style: Ty.small.copyWith(
-                  fontSize: 10,
-                  color: Dk.danger,
-                ),
-              ),
-          ],
-        ),
-        // The description is the agent's own wording, in English more
-        // often than not. Shown quietly — it is a hint, not the label.
-        if (description != null) ...[
-          const SizedBox(height: 2),
-          Text(description!,
-              style: Ty.small.copyWith(
-                color: Dk.t2,
-                fontSize: 11,
-                height: 1.4,
-              )),
-        ],
-        const SizedBox(height: 5),
-        _buildInput(),
-      ],
-    );
-  }
-
-  Widget _buildInput() {
-    // A fixed set of choices is a menu, not a box to type into.
-    if (enumValues != null && enumValues!.isNotEmpty) {
-      return DropdownButtonFormField<String>(
-        initialValue:
-            enumValues!.contains(controller.text) && controller.text.isNotEmpty
-                ? controller.text
-                : null,
-        isDense: true,
-        isExpanded: true,
-        decoration: InputDecoration(
-          isDense: true,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          border:
-              OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.sm)),
-          hintText: '选择',
-        ),
-        style: Ty.small,
-        items: enumValues!
-            .map((v) => DropdownMenuItem(value: v, child: Text(v)))
-            .toList(),
-        onChanged: (v) {
-          controller.text = v ?? '';
-          onChanged();
-        },
-      );
-    }
-
-    switch (type) {
-      case 'boolean':
-        // A bare switch loses its question once you flip it, so the row
-        // keeps the choice visible on both sides.
-        return Row(
-          children: [
-            Switch(
-              value: boolValue ?? false,
-              onChanged: onBoolChanged,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              boolValue == true ? '是' : '否',
-              style: Ty.small.copyWith(
-                color: Dk.t2,
-              ),
-            ),
-          ],
-        );
-      case 'integer':
-      case 'number':
-        return TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            isDense: true,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            border:
-                OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.sm)),
-            hintText: '0',
-          ),
-          style: Ty.small,
-          onChanged: (_) => onChanged(),
-        );
-      case 'array':
-        return TextField(
-          controller: controller,
-          decoration: InputDecoration(
-            isDense: true,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            border:
-                OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.sm)),
-            hintText: '用逗号分隔',
-          ),
-          style: Ty.small,
-          onChanged: (_) => onChanged(),
-        );
-      default: // string
-        return TextField(
-          controller: controller,
-          decoration: InputDecoration(
-            isDense: true,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            border:
-                OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.sm)),
-          ),
-          style: Ty.small,
-          onChanged: (_) => onChanged(),
-        );
-    }
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════
-//  Type Badge & Status Dot
-// ═══════════════════════════════════════════════════════════════
-
-class _StatusDot extends StatelessWidget {
-  const _StatusDot({required this.status});
-  final String status;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = switch (status) {
-      'success' => Dk.ok,
-      'error' => Dk.danger,
-      'timeout' => Dk.warn,
-      'pending' => Dk.blue,
-      _ => Dk.t3,
-    };
-    final icon = switch (status) {
-      'success' => Icons.check_circle,
-      'error' => Icons.error,
-      'timeout' => Icons.timer_off,
-      'pending' => Icons.hourglass_top,
-      _ => Icons.circle_outlined,
-    };
-    return Icon(icon, size: 14, color: color);
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════
-//  Result View
-// ═══════════════════════════════════════════════════════════════
-
-class _ResultView extends StatelessWidget {
-  const _ResultView({required this.state, required this.theme});
-  final ToolInvocationState state;
-  final ThemeData theme;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Dk.codeFloor,
-        borderRadius: BorderRadius.circular(Rd.sm),
-        border: Border.all(color: Dk.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _StatusDot(status: state.status),
-              const SizedBox(width: 6),
-              Text('结果 · ${statusLabel(state.status)}',
-                  style: Ty.small
-                      .copyWith(fontSize: 11.5, fontWeight: FontWeight.w600)),
-            ],
-          ),
-          if (state.error != null) ...[
-            const SizedBox(height: 4),
-            Text(state.error!, style: Ty.small.copyWith(color: Dk.danger)),
-          ],
-          if (state.output != null) ...[
-            const SizedBox(height: 4),
-            SelectableText(
-              _formatOutput(state.output),
-              style: Ty.small.copyWith(
-                  fontFamily: 'GeistMono',
-                  fontFamilyFallback: const ['NotoSansSC'],
-                  fontSize: 11),
-              maxLines: 8,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  String _formatOutput(dynamic output) {
-    if (output is String) return output;
-    try {
-      return const JsonEncoder.withIndent('  ').convert(output);
-    } catch (_) {
-      return output.toString();
-    }
   }
 }
 

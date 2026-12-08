@@ -6,7 +6,8 @@
 ///   连接配置  Base URL `/rooms/<id>/v1`, model name, caller key minting
 ///             with a display name — all copyable (owner only)
 ///   已连接的 AI  each caller session with its declared tools; the owner
-///             runs a tool on exactly the session they pick (owner only)
+///             picks a tool on exactly the session they want, and its card
+///             opens in the conversation (owner only)
 ///   设置     idle-release seconds + segmentation toggle (owner only)
 ///
 /// Non-owners see the member list and the read-only connection info of
@@ -14,14 +15,16 @@
 /// rule either way).
 library;
 
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:openhuman_client/app/theme.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
+
 import '../../core/sdk_provider.dart';
+import 'chat_controller.dart';
+import 'tool_form.dart';
 import '../../widgets/avatar.dart';
 import '../../widgets/sheet.dart';
 
@@ -30,7 +33,12 @@ class RoomPanel {
     return showDkSheet<void>(
       context,
       maxWidth: 680,
-      builder: (_) => _RoomPanelSheet(roomId: roomId),
+      // Its own Material: the sheet's decorated floor would hide the
+      // list tiles' ink (and trips ListTile's debug check).
+      builder: (_) => Material(
+        type: MaterialType.transparency,
+        child: _RoomPanelSheet(roomId: roomId),
+      ),
     );
   }
 }
@@ -419,6 +427,9 @@ class _CallersSection extends ConsumerStatefulWidget {
 }
 
 class _CallersSectionState extends ConsumerState<_CallersSection> {
+  /// The caller whose tools are showing.
+  String? _open;
+
   @override
   Widget build(BuildContext context) {
     // The same list the header and details pane count AIs from.
@@ -454,28 +465,9 @@ class _CallersSectionState extends ConsumerState<_CallersSection> {
               );
             }
             return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final c in callers)
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.smart_toy_outlined,
-                      size: 20,
-                      color: c['live'] == true ? Dk.t1 : Dk.t2,
-                    ),
-                    title: Text(c['display_name'] as String? ?? '?'),
-                    subtitle: Text(
-                      '${c['live'] == true ? '在线' : '空闲'} · '
-                      '${(c['tools'] as List?)?.length ?? 0} 个工具',
-                    ),
-                    trailing: ((c['tools'] as List?)?.isNotEmpty ?? false)
-                        ? TextButton(
-                            onPressed: () => _invoke(context, c),
-                            child: const Text('调用工具'),
-                          )
-                        : null,
-                  ),
+                for (final c in callers) ..._caller(context, c),
               ],
             );
           },
@@ -484,64 +476,108 @@ class _CallersSectionState extends ConsumerState<_CallersSection> {
     );
   }
 
-  Future<void> _invoke(
-      BuildContext context, Map<String, dynamic> caller) async {
-    final tools = (caller['tools'] as List?)?.whereType<String>().toList() ??
-        const <String>[];
-    var tool = tools.first;
-    final input = TextEditingController(text: '{}');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setLocal) => AlertDialog(
-          title: Text('在 ${caller['display_name']} 上调用'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
+  List<Widget> _caller(BuildContext context, Map<String, dynamic> c) {
+    final tools = (c['tools'] as List?) ?? const [];
+    final id = c['target'] as String? ?? c['display_name'] as String? ?? '?';
+    final open = _open == id;
+    return [
+      ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(
+          Icons.smart_toy_outlined,
+          size: 20,
+          color: c['live'] == true ? Dk.t1 : Dk.t2,
+        ),
+        title: Text(c['display_name'] as String? ?? '?'),
+        subtitle: Text(
+          '${c['live'] == true ? '在线' : '空闲'} · ${tools.length} 个工具',
+        ),
+        trailing: tools.isNotEmpty
+            ? TextButton(
+                key: ValueKey('room-caller-invoke-$id'),
+                onPressed: () => setState(() => _open = open ? null : id),
+                child: Text(open ? '收起' : '调用工具'),
+              )
+            : null,
+      ),
+      // Pick a tool: its card opens in the conversation, with the
+      // parameters as a form.
+      if (open)
+        Padding(
+          padding: const EdgeInsets.only(left: 40, bottom: 8),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              DropdownButton<String>(
-                value: tool,
-                isExpanded: true,
-                items: [
-                  for (final t in tools)
-                    DropdownMenuItem(value: t, child: Text(t)),
-                ],
-                onChanged: (v) => setLocal(() => tool = v ?? tool),
-              ),
-              TextField(
-                controller: input,
-                maxLines: 4,
-                decoration: const InputDecoration(labelText: '参数 (JSON)'),
-              ),
+              for (final t in tools)
+                ActionChip(
+                  key: ValueKey('room-tool-${toolNameOf(t)}'),
+                  label: Text(toolNameOf(t)),
+                  onPressed: () => _openCard(context, c, t),
+                ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('执行'),
-            ),
-          ],
         ),
-      ),
+    ];
+  }
+
+  void _openCard(BuildContext context, Map<String, dynamic> caller, Object? t) {
+    final tool = resolveToolDeclaration(
+      t,
+      ref.read(capabilityCacheProvider.notifier).byAgent.values,
     );
-    if (ok != true || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final args = jsonDecode(input.text.trim().isEmpty ? '{}' : input.text);
-      await ref.read(openHumanClientProvider).invokeTool(
-            widget.roomId,
-            tool,
-            args,
-            target: caller['target'] as String?,
-          );
-      messenger.showSnackBar(const SnackBar(content: Text('已发送')));
-    } on FormatException {
-      messenger.showSnackBar(const SnackBar(content: Text('JSON 无效')));
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('无法执行：$e')));
+    ref.read(chatControllerProvider.notifier).addToolDraft(
+          widget.roomId,
+          tool: tool,
+          target: caller['target'] as String?,
+          callerName: caller['display_name'] as String?,
+        );
+    Navigator.of(context).maybePop();
+  }
+}
+
+/// A declared tool's name, whether the server lists names or full
+/// declarations.
+String toolNameOf(Object? t) {
+  if (t is Map) {
+    final f = t['function'];
+    return (t['name'] ?? t['id'] ?? (f is Map ? f['name'] : null) ?? '?')
+        .toString();
+  }
+  return '$t';
+}
+
+/// The fullest declaration known for a room caller's tool: the server's
+/// own (when it sends schemas), else one an agent reported with the same
+/// name, else just the name — the card then asks for raw JSON.
+Map<String, dynamic> resolveToolDeclaration(
+  Object? t,
+  Iterable<oh.CapabilityUpdatedData> reports,
+) {
+  final name = toolNameOf(t);
+  if (t is Map) {
+    final m = t.cast<String, dynamic>();
+    final f = m['function'];
+    final schema = toolSchemaOf(m);
+    return {
+      'name': name,
+      if (m['id'] != null) 'id': m['id'],
+      'description': m['description'] ?? (f is Map ? f['description'] : null),
+      if (schema != null) 'input_schema': schema,
+    };
+  }
+  for (final r in reports) {
+    for (final cap in r.capabilities) {
+      if (cap['name'] == name || cap['id'] == name) {
+        final schema = toolSchemaOf(cap);
+        return {
+          'name': name,
+          'description': cap['description'],
+          if (schema != null) 'input_schema': schema,
+        };
+      }
     }
   }
+  return {'name': name};
 }

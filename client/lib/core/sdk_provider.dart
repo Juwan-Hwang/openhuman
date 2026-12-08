@@ -9,6 +9,7 @@ import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
 import 'identity.dart';
 import 'people.dart';
+import 'room_tools.dart';
 import 'tasks.dart';
 
 // ═══════════════════════════════════════════════════════════════
@@ -290,8 +291,8 @@ final roomInfoProvider =
   ref.onDispose(sub.cancel);
   try {
     final room = await client.getRoom(roomId);
-    final members =
-        ((room['members'] as List?) ?? const []).whereType<Map<String, dynamic>>();
+    final members = ((room['members'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>();
     // Members' current names and pictures, for every avatar in the app.
     People.instance.absorbMembers(members);
     ref
@@ -313,8 +314,9 @@ final removedRoomsProvider = StateProvider<Set<String>>((ref) => const {});
 
 /// The AI callers connected to a room through its Base URL — the same
 /// list the room sheet's 已连接的工具 shows. Empty when unknown.
-final roomCallersProvider = FutureProvider.family<List<Map<String, dynamic>>,
-    String>((ref, roomId) async {
+final roomCallersProvider =
+    FutureProvider.family<List<Map<String, dynamic>>, String>(
+        (ref, roomId) async {
   try {
     return await ref.read(openHumanClientProvider).listRoomCallers(roomId);
   } catch (_) {
@@ -454,7 +456,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
             agentId: data.senderId,
             agentName: data.senderName ?? data.senderId,
           );
-      c.lastMessage = data.text;
+      c.lastMessage = roomPreview(data.text);
       c.lastMessageTime = DateTime.now();
       c.lastFromMe = mine;
       c.lastFailed = false;
@@ -580,6 +582,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
       setMemberCount(id, c.memberCount! - 1);
     }
   }
+
   late final StreamSubscription _connSub;
   late final StreamSubscription _rawSub;
   bool _populated = false;
@@ -694,7 +697,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     }
     final mine = me != null ? m.senderId == me : m.senderType == 'human';
     c.lastMessage = m.text.isNotEmpty
-        ? m.text
+        ? roomPreview(m.text)
         : (m.images.isNotEmpty ? '[图片]' : c.lastMessage);
     c.lastFromMe = mine;
     c.lastFailed = false;

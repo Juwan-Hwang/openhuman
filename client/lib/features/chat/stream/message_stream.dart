@@ -35,7 +35,9 @@ import '../../../widgets/motion.dart';
 import '../message_adapter.dart';
 import 'attachments.dart';
 import 'rich_text.dart';
+import 'room_tool_card.dart';
 import 'task_card.dart';
+import '../../../core/room_tools.dart';
 
 /// Messages closer than this from one person fold into one run.
 const Duration _runWindow = Duration(minutes: 3);
@@ -97,6 +99,11 @@ class StreamItem {
   /// What was asked of me, if this is a task.
   late final ApiTask? task = text == null ? null : taskOf(text!);
 
+  /// A group tool call (sent, or a card I am filling in).
+  late final bool toolCall = text != null &&
+      (text!.metadata?[kToolDraft] != null ||
+          roomToolCallOf(text!.text) != null);
+
   /// The worst delivery state among the parts: one failed file fails
   /// the whole message.
   types.Status? get status {
@@ -142,7 +149,11 @@ List<StreamItem> buildItems(List<types.Message> newestFirst, {String? meId}) {
     } else if (m is types.TextMessage) {
       // Nothing to show (an agent turn that was only harness blocks):
       // an empty row would draw as a blank grey block.
-      if (m.text.trim().isEmpty && taskOf(m) == null) continue;
+      if (m.text.trim().isEmpty &&
+          taskOf(m) == null &&
+          m.metadata?[kToolDraft] == null) {
+        continue;
+      }
       // My answer to a task: the files go first, the words after.
       if (last != null && last.text == null && near && taskOf(m) == null) {
         last.text = m;
@@ -165,6 +176,8 @@ List<StreamItem> buildItems(List<types.Message> newestFirst, {String? meId}) {
         prev!.author.id != it.author.id ||
         it.task != null ||
         prev.task != null ||
+        it.toolCall ||
+        prev.toolCall ||
         (it.at - prev.at).abs() > _runWindow.inMilliseconds;
     if (prev != null) prev.tail = it.head;
   }
@@ -381,7 +394,8 @@ class _ItemState extends State<_Item> {
     final g = StreamScope.of(context);
     final time = hm(beijing(it.at));
     final caller = Caller.parse(
-      People.instance.nameFor(it.author.id, it.author.firstName ?? it.author.id),
+      People.instance
+          .nameFor(it.author.id, it.author.firstName ?? it.author.id),
     );
     final hoverClock = !Touch.primary && _hover && !it.head;
 
@@ -414,7 +428,9 @@ class _ItemState extends State<_Item> {
   ) {
     final task = it.task;
     final Widget body;
-    if (task != null) {
+    if (it.toolCall) {
+      body = RoomToolCard(message: it.text!);
+    } else if (task != null) {
       body = TaskCard(
         messageId: it.text!.id,
         task: task,
@@ -467,6 +483,20 @@ class _ItemState extends State<_Item> {
   }
 
   Widget _mine(StreamMetrics g, String time, bool hoverClock) {
+    // A tool call card carries its own state.
+    if (it.toolCall) {
+      return Row(
+        children: [
+          SizedBox(width: g.lane + (g.phone ? Sp.x6 : Sp.x12)),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: RoomToolCard(message: it.text!),
+            ),
+          ),
+        ],
+      );
+    }
     final status = it.status;
     final failed = status == types.Status.error;
     final showState = it.tail &&
