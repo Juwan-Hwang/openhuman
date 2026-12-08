@@ -157,6 +157,8 @@ async fn handle_connection(socket: WebSocket, app: AppState, headers: HeaderMap,
 
     // 8. Drain pending messages for the human's conversations.
     drain_pending_messages(&app, &human_id, &push_tx).await;
+    // 8a. Rooms dissolved while this human had no device online.
+    drain_room_notices(&app, &human_id, &push_tx).await;
 
     // 8b. Tell whoever is waiting that a human just showed up. Only when a
     //     request is actually in flight: announcing presence into the void
@@ -362,6 +364,29 @@ pub(crate) async fn drain_pending_messages(
     if !discarded.is_empty() {
         app.message.mark_delivered(&discarded).await;
     }
+}
+
+/// Replay room notices this human missed while offline — today only
+/// `room.dissolved` (the owner deleted a room they were in; the room row
+/// itself is gone). Each is sent once, then marked delivered.
+pub(crate) async fn drain_room_notices(
+    app: &AppState,
+    human_id: &str,
+    push_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+) {
+    let pending = app.room.room_notices_pending(human_id).await;
+    if pending.is_empty() {
+        return;
+    }
+    let mut pushed = Vec::with_capacity(pending.len());
+    for n in &pending {
+        let event = protocol::room_dissolved(n, true);
+        if push_tx.send(protocol::event_to_json(&event)).is_err() {
+            break;
+        }
+        pushed.push(n.id.clone());
+    }
+    app.room.room_notices_mark_delivered(&pushed).await;
 }
 
 /// Process a single client → server message.

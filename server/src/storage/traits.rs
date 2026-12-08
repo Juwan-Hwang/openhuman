@@ -179,7 +179,22 @@ pub trait ConversationRepository: Send + Sync {
     async fn delete_permanent(&self, id: &str) -> bool;
 
     /// Conversations this human has discarded, most recently first.
+    ///
+    /// Includes group rooms this human hid with [Self::hide_for_human];
+    /// those come back with `deleted_at` set to when *this* human hid
+    /// them (the room itself stays live for everyone else).
     async fn list_deleted_for_human(&self, human_id: &str) -> Vec<Conversation>;
+
+    /// Put a group room in ONE member's trash: hidden from that member's
+    /// live listings only. The room, its other members and the member's
+    /// own membership are untouched — messages keep flowing to everyone,
+    /// and arrivals do not un-hide it. `false` when the human is not a
+    /// member or already has it hidden.
+    async fn hide_for_human(&self, id: &str, human_id: &str) -> bool;
+
+    /// Take a group room back out of one member's trash. `false` when it
+    /// was not hidden for that human.
+    async fn unhide_for_human(&self, id: &str, human_id: &str) -> bool;
 }
 
 // ── Message Repository ──
@@ -409,6 +424,37 @@ pub trait RoomRepository: Send + Sync {
 
     /// Count current members (for the 10-seat cap).
     async fn room_member_count(&self, room_id: &str) -> usize;
+
+    /// Record that a member must hear a room event (today: the room was
+    /// dissolved). `delivered` is true when it already reached one of
+    /// their client devices live; otherwise it is replayed on their next
+    /// WebSocket connect.
+    async fn room_notice_add(&self, notice: RoomNotice, delivered: bool);
+
+    /// Notices for this human that have not reached a device yet, oldest
+    /// first.
+    async fn room_notices_pending(&self, human_id: &str) -> Vec<RoomNotice>;
+
+    /// Mark notices as delivered (only the ids actually pushed).
+    async fn room_notices_mark_delivered(&self, ids: &[String]);
+}
+
+/// A per-member room notice that must survive the room itself — the room
+/// row is gone once the owner dissolves it, so an offline member could
+/// otherwise never learn why it vanished.
+#[derive(Debug, Clone)]
+pub struct RoomNotice {
+    pub id: String,
+    /// The member this notice is for.
+    pub human_id: String,
+    pub room_id: String,
+    /// Today always `"dissolved"`.
+    pub kind: String,
+    pub room_title: String,
+    /// Who did it (the owner) — id and display name at the time.
+    pub by_id: String,
+    pub by_name: String,
+    pub created_at: DateTime<Utc>,
 }
 
 use crate::model::identity::ParticipantRef;

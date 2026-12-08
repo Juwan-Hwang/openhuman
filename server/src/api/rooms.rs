@@ -416,8 +416,15 @@ pub async fn leave_room(
         Some(ParticipantRole::Owner) => {
             // Owner leaving tears down the room's caller keys too.
             app.room.room_revoke_keys(&room_id).await;
+            // Owner leaving dissolves the room. Every member (and the
+            // owner's other devices) hears `room.dissolved` now; a member
+            // with no client device online gets a stored notice that is
+            // replayed on their next connect — the room row is about to
+            // vanish, so without it they could never learn why.
+            dissolve_notify(&app, &room, &human_id, &name).await;
             // Members hear the departure BEFORE the room disappears —
             // broadcasting after the delete raced consumers into 403s.
+            // Kept for clients that predate `room.dissolved`.
             crate::rooms::broadcast_event(&app, &room_id, &event).await;
             // Owners cannot be removed by the member path; delete the room.
             app.conversation.delete_permanent(&room_id).await;
@@ -445,6 +452,45 @@ pub async fn leave_room(
         }
     }
     Ok(Json(json!({"left": true})))
+}
+
+/// Tell every human member that the owner dissolved the room: live over
+/// the WebSocket when they have a client device online, otherwise as a
+/// stored notice replayed on their next connect (see
+/// `ws::handler::drain_room_notices`). The owner's own devices get the
+/// live event too, so their other screens close the room.
+async fn dissolve_notify(
+    app: &AppState,
+    room: &crate::model::conversation::Conversation,
+    owner_id: &str,
+    owner_name: &str,
+) {
+    let title = room.title.clone().unwrap_or_else(|| room.id.clone());
+    let now = Utc::now();
+    for p in &room.participants {
+        if p.participant.participant_type != crate::model::identity::ParticipantType::Human {
+            continue;
+        }
+        let pid = p.participant.participant_id.clone();
+        let notice = crate::storage::traits::RoomNotice {
+            id: format!("rnt_{}", Uuid::now_v7().simple()),
+            human_id: pid.clone(),
+            room_id: room.id.clone(),
+            kind: "dissolved".to_string(),
+            room_title: title.clone(),
+            by_id: owner_id.to_string(),
+            by_name: owner_name.to_string(),
+            created_at: now,
+        };
+        let json = protocol::event_to_json(&protocol::room_dissolved(&notice, false));
+        // Only a real client device counts as "heard it" — an agent seat
+        // connected under the same human is not a screen.
+        let live = app.connections.has_human_device(&pid).await
+            && app.connections.send_to_human(&pid, &json).await;
+        if pid != owner_id {
+            app.room.room_notice_add(notice, live).await;
+        }
+    }
 }
 
 pub async fn kick_member(

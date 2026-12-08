@@ -157,6 +157,27 @@ pub fn room_member_joined(room_id: &str, participant_id: &str, display_name: &st
     )
 }
 
+/// Build a `room.dissolved` event: the owner dissolved (deleted) the
+/// room. Sent live to every member's devices just before the room row is
+/// removed, and replayed on a member's next WebSocket connect when they
+/// had no device online (`replayed: true`, `timestamp` = replay time,
+/// `data.dissolved_at` = when it actually happened).
+pub fn room_dissolved(notice: &crate::storage::traits::RoomNotice, replayed: bool) -> Event {
+    Event::new(
+        "room.dissolved",
+        notice.room_id.as_str(),
+        serde_json::json!({
+            "room_id": notice.room_id,
+            "room_title": notice.room_title,
+            "by_id": notice.by_id,
+            "by_name": notice.by_name,
+            "dissolved_at": notice.created_at.to_rfc3339(),
+            "notice": format!("群主已解散群聊「{}」", notice.room_title),
+            "replayed": replayed,
+        }),
+    )
+}
+
 /// Build a `room.member_left` event (leave or kick — `reason` says which).
 pub fn room_member_left(
     room_id: &str,

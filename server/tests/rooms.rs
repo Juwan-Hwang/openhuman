@@ -1832,3 +1832,216 @@ async fn unknown_and_missing_keys_are_refused_in_both_languages() {
         .unwrap()
         .contains("缺少 API Key"));
 }
+
+// ════════════════════════════════════════════════════════════
+// Per-person trash + owner dissolve notices
+// ════════════════════════════════════════════════════════════
+
+async fn join(addr: &std::net::SocketAddr, code: &str, key: &str, ip: &str) {
+    let res = http()
+        .post(format!("http://{}/v1/invites/{}/accept", addr, code))
+        .header("x-forwarded-for", ip)
+        .bearer_auth(key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201, "join");
+}
+
+async fn get_json(addr: &std::net::SocketAddr, key: &str, path: &str) -> serde_json::Value {
+    let res = http()
+        .get(format!("http://{}{}", addr, path))
+        .bearer_auth(key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "GET {}", path);
+    res.json().await.unwrap()
+}
+
+fn ids_in(v: &serde_json::Value, field: &str) -> Vec<String> {
+    v[field]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Next WS event of this type, skipping others; panics after `secs`.
+async fn ws_until(
+    ws: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    event_type: &str,
+    secs: u64,
+) -> serde_json::Value {
+    tokio::time::timeout(std::time::Duration::from_secs(secs), async {
+        loop {
+            let v = ws_next(ws).await;
+            if v["event_type"] == event_type {
+                return v;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no {} within {}s", event_type, secs))
+}
+
+#[tokio::test]
+async fn trashing_a_group_hides_it_only_for_that_member() {
+    let (_app, addr) = app_with_humans(&["tbob"]).await;
+    let room = create_room(&addr, DEMO_KEY, "work").await;
+    let code = mint_invite(&addr, DEMO_KEY, &room).await;
+    join(&addr, &code, "ohk_test_tbob", "10.20.0.1").await;
+
+    // Bob trashes the group.
+    let res = http()
+        .delete(format!("http://{}/v1/conversations/{}", addr, room))
+        .bearer_auth("ohk_test_tbob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    // Gone from Bob's live lists, in Bob's trash as a group.
+    let rooms = get_json(&addr, "ohk_test_tbob", "/v1/rooms").await;
+    assert!(!ids_in(&rooms, "rooms").contains(&room));
+    let live = get_json(&addr, "ohk_test_tbob", "/v1/conversations").await;
+    assert!(!ids_in(&live, "data").contains(&room));
+    let trash = get_json(&addr, "ohk_test_tbob", "/v1/conversations?deleted=true").await;
+    let entry = trash["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == room.as_str())
+        .expect("room in Bob's trash")
+        .clone();
+    assert_eq!(entry["type"], "group");
+    assert_eq!(entry["title"], "work");
+    assert_eq!(entry["member_count"], 2);
+
+    // Alice still has it, not in her trash.
+    let rooms = get_json(&addr, DEMO_KEY, "/v1/rooms").await;
+    assert!(ids_in(&rooms, "rooms").contains(&room));
+    let trash = get_json(&addr, DEMO_KEY, "/v1/conversations?deleted=true").await;
+    assert!(!ids_in(&trash, "data").contains(&room));
+
+    // Alice speaks; Bob (still a member) still receives it live, and the
+    // room stays hidden for him (no auto-restore).
+    let mut bob_ws = ws_connect(&addr, "ohk_test_tbob").await;
+    let _ = ws_next(&mut bob_ws).await; // session.connected
+    let mut alice_ws = ws_connect(&addr, DEMO_KEY).await;
+    let _ = ws_next(&mut alice_ws).await;
+    alice_ws
+        .send(WsMessage::Text(
+            serde_json::json!({"event_type":"reply.send","conversation_id":room,"text":"还在吗"})
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+    let got = ws_until(&mut bob_ws, "message.received", 5).await;
+    assert_eq!(got["conversation_id"], room.as_str());
+    let rooms = get_json(&addr, "ohk_test_tbob", "/v1/rooms").await;
+    assert!(!ids_in(&rooms, "rooms").contains(&room), "stays hidden");
+    assert_eq!(room_log(&addr, "ohk_test_tbob", &room).await.len(), 1);
+
+    // Bob restores: back for him; restoring again is a 404.
+    let res = http()
+        .post(format!("http://{}/v1/conversations/{}/restore", addr, room))
+        .bearer_auth("ohk_test_tbob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let rooms = get_json(&addr, "ohk_test_tbob", "/v1/rooms").await;
+    assert!(ids_in(&rooms, "rooms").contains(&room));
+    let trash = get_json(&addr, "ohk_test_tbob", "/v1/conversations?deleted=true").await;
+    assert!(!ids_in(&trash, "data").contains(&room));
+    let res = http()
+        .post(format!("http://{}/v1/conversations/{}/restore", addr, room))
+        .bearer_auth("ohk_test_tbob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+
+    // The shared room can't be destroyed through the 1:1 permanent path.
+    let res = http()
+        .delete(format!("http://{}/v1/conversations/{}/permanent", addr, room))
+        .bearer_auth("ohk_test_tbob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 409);
+    let rooms = get_json(&addr, DEMO_KEY, "/v1/rooms").await;
+    assert!(ids_in(&rooms, "rooms").contains(&room));
+}
+
+#[tokio::test]
+async fn owner_dissolve_tells_online_and_offline_members() {
+    let (_app, addr) = app_with_humans(&["dbob", "dcarol"]).await;
+    let room = create_room(&addr, DEMO_KEY, "work").await;
+    let code = mint_invite(&addr, DEMO_KEY, &room).await;
+    join(&addr, &code, "ohk_test_dbob", "10.21.0.1").await;
+    join(&addr, &code, "ohk_test_dcarol", "10.21.0.2").await;
+
+    // Carol trashed it first; she must still be told.
+    let res = http()
+        .delete(format!("http://{}/v1/conversations/{}", addr, room))
+        .bearer_auth("ohk_test_dcarol")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    // Bob online, Carol offline.
+    let mut bob_ws = ws_connect(&addr, "ohk_test_dbob").await;
+    let _ = ws_next(&mut bob_ws).await;
+
+    let res = http()
+        .post(format!("http://{}/v1/rooms/{}/leave", addr, room))
+        .bearer_auth(DEMO_KEY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    let ev = ws_until(&mut bob_ws, "room.dissolved", 5).await;
+    assert_eq!(ev["conversation_id"], room.as_str());
+    assert_eq!(ev["data"]["room_id"], room.as_str());
+    assert_eq!(ev["data"]["room_title"], "work");
+    assert_eq!(ev["data"]["by_id"], "hum_demo_alice");
+    assert_eq!(ev["data"]["by_name"], "Alice Chen");
+    assert_eq!(ev["data"]["notice"], "群主已解散群聊「work」");
+    assert_eq!(ev["data"]["replayed"], false);
+    assert!(ev["data"]["dissolved_at"].as_str().is_some());
+
+    // Carol comes online later and is told once.
+    let mut carol_ws = ws_connect(&addr, "ohk_test_dcarol").await;
+    let ev = ws_until(&mut carol_ws, "room.dissolved", 5).await;
+    assert_eq!(ev["data"]["room_id"], room.as_str());
+    assert_eq!(ev["data"]["room_title"], "work");
+    assert_eq!(ev["data"]["replayed"], true);
+    drop(carol_ws);
+
+    // Gone from her trash (the room no longer exists) …
+    let trash = get_json(&addr, "ohk_test_dcarol", "/v1/conversations?deleted=true").await;
+    assert!(!ids_in(&trash, "data").contains(&room));
+
+    // … and not replayed again on the next connect, nor to Bob (who had
+    // it live).
+    for key in ["ohk_test_dcarol", "ohk_test_dbob"] {
+        let mut ws = ws_connect(&addr, key).await;
+        let replay = tokio::time::timeout(std::time::Duration::from_millis(800), async {
+            loop {
+                let v = ws_next(&mut ws).await;
+                if v["event_type"] == "room.dissolved" {
+                    return v;
+                }
+            }
+        })
+        .await;
+        assert!(replay.is_err(), "{} must not get it twice", key);
+    }
+}

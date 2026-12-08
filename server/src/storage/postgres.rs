@@ -132,6 +132,11 @@ impl PostgresStore {
         // Rollback: 010_api_objects_down.sql by hand.
         let sql10 = include_str!("../../migrations/010_api_objects.sql");
         tx.execute(sql10).await?;
+        // 011 makes the room trash per member (`hidden_at` on the
+        // membership row) and adds `room_notices` for dissolved rooms.
+        // Rollback: 011_room_personal_trash_down.sql by hand.
+        let sql11 = include_str!("../../migrations/011_room_personal_trash.sql");
+        tx.execute(sql11).await?;
         // 001 re-seeds the public demo key on every boot. Outside an
         // explicit demo it must not authenticate anything.
         if std::env::var("OPENHUMAN_DEMO").ok().as_deref() != Some("1") {
@@ -701,6 +706,7 @@ impl ConversationRepository for PostgresStore {
             JOIN conversation_participants cp ON cp.conversation_id = c.id
             WHERE cp.participant_id = $1 AND cp.participant_type = 'human'
               AND c.deleted_at IS NULL
+              AND cp.hidden_at IS NULL
             ORDER BY c.last_message_at DESC NULLS LAST
             "#,
         )
@@ -792,12 +798,13 @@ impl ConversationRepository for PostgresStore {
         let rows = sqlx::query(
             r#"
             SELECT DISTINCT c.id, c.type, c.title, c.status, c.metadata, c.created_at,
-                            c.updated_at, c.last_message_at, c.deleted_at
+                            c.updated_at, c.last_message_at,
+                            COALESCE(c.deleted_at, cp.hidden_at) AS deleted_at
             FROM conversations c
             JOIN conversation_participants cp ON cp.conversation_id = c.id
             WHERE cp.participant_id = $1 AND cp.participant_type = 'human'
-              AND c.deleted_at IS NOT NULL
-            ORDER BY c.deleted_at DESC
+              AND (c.deleted_at IS NOT NULL OR cp.hidden_at IS NOT NULL)
+            ORDER BY deleted_at DESC
             "#,
         )
         .bind(human_id)
@@ -836,6 +843,35 @@ impl ConversationRepository for PostgresStore {
         }
 
         conversations
+    }
+
+    async fn hide_for_human(&self, id: &str, human_id: &str) -> bool {
+        // Only a group room, only the caller's own membership row.
+        let result = sqlx::query(
+            "UPDATE conversation_participants cp SET hidden_at = now() \
+               FROM conversations c \
+              WHERE cp.conversation_id = c.id AND c.id = $1 AND c.type = 'group' \
+                AND cp.participant_id = $2 AND cp.participant_type = 'human' \
+                AND cp.hidden_at IS NULL",
+        )
+        .bind(id)
+        .bind(human_id)
+        .execute(&*self.pool)
+        .await;
+        matches!(result, Ok(r) if r.rows_affected() > 0)
+    }
+
+    async fn unhide_for_human(&self, id: &str, human_id: &str) -> bool {
+        let result = sqlx::query(
+            "UPDATE conversation_participants SET hidden_at = NULL \
+              WHERE conversation_id = $1 AND participant_id = $2 \
+                AND participant_type = 'human' AND hidden_at IS NOT NULL",
+        )
+        .bind(id)
+        .bind(human_id)
+        .execute(&*self.pool)
+        .await;
+        matches!(result, Ok(r) if r.rows_affected() > 0)
     }
 }
 
@@ -1884,6 +1920,68 @@ impl RoomRepository for PostgresStore {
         .ok()
         .and_then(|r| r.try_get::<i64, _>("n").ok())
         .unwrap_or(0) as usize
+    }
+
+    async fn room_notice_add(&self, notice: crate::storage::traits::RoomNotice, delivered: bool) {
+        let result = sqlx::query(
+            "INSERT INTO room_notices \
+               (id, human_id, room_id, kind, room_title, by_id, by_name, created_at, delivered_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9 THEN now() ELSE NULL END) \
+             ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(&notice.id)
+        .bind(&notice.human_id)
+        .bind(&notice.room_id)
+        .bind(&notice.kind)
+        .bind(&notice.room_title)
+        .bind(&notice.by_id)
+        .bind(&notice.by_name)
+        .bind(notice.created_at)
+        .bind(delivered)
+        .execute(&*self.pool)
+        .await;
+        if let Err(e) = result {
+            tracing::error!("room_notice_add failed: {e}");
+        }
+    }
+
+    async fn room_notices_pending(&self, human_id: &str) -> Vec<crate::storage::traits::RoomNotice> {
+        let rows = sqlx::query(
+            "SELECT id, human_id, room_id, kind, room_title, by_id, by_name, created_at \
+               FROM room_notices WHERE human_id = $1 AND delivered_at IS NULL \
+              ORDER BY created_at",
+        )
+        .bind(human_id)
+        .fetch_all(&*self.pool)
+        .await
+        .unwrap_or_default();
+        rows.into_iter()
+            .filter_map(|r| {
+                Some(crate::storage::traits::RoomNotice {
+                    id: r.try_get("id").ok()?,
+                    human_id: r.try_get("human_id").ok()?,
+                    room_id: r.try_get("room_id").ok()?,
+                    kind: r.try_get("kind").ok()?,
+                    room_title: r.try_get("room_title").ok()?,
+                    by_id: r.try_get("by_id").ok()?,
+                    by_name: r.try_get("by_name").ok()?,
+                    created_at: r.try_get("created_at").ok()?,
+                })
+            })
+            .collect()
+    }
+
+    async fn room_notices_mark_delivered(&self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let _ = sqlx::query(
+            "UPDATE room_notices SET delivered_at = now() \
+              WHERE id = ANY($1) AND delivered_at IS NULL",
+        )
+        .bind(ids)
+        .execute(&*self.pool)
+        .await;
     }
 }
 

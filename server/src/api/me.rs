@@ -333,7 +333,10 @@ async fn announce(app: &AppState, h: &HumanIdentity) {
     let own = crate::ws::protocol::profile_updated(&h.id, data.clone());
     let json = crate::ws::protocol::event_to_json(&own);
     app.connections.send_to_human(&h.id, &json).await;
-    for c in app.conversation.list_for_human(&h.id).await {
+    // Rooms in their personal trash are still rooms they are in.
+    let mut rooms = app.conversation.list_for_human(&h.id).await;
+    rooms.extend(app.conversation.list_deleted_for_human(&h.id).await);
+    for c in rooms {
         if c.conversation_type == crate::model::conversation::ConversationType::Group {
             let ev = crate::ws::protocol::profile_updated(&c.id, data.clone());
             crate::rooms::broadcast_event(app, &c.id, &ev).await;

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 use tokio::sync::Mutex;
 use uuid::Uuid;
@@ -61,6 +61,12 @@ struct MemoryData {
     /// Files by id.
     files: HashMap<String, crate::api::files::StoredFile>,
     api_objects: HashMap<String, (String, crate::storage::traits::StoredObject)>,
+    /// Per-member room trash: (room_id, human_id) → when that member hid
+    /// the room. Mirrors `conversation_participants.hidden_at`.
+    room_hidden: HashMap<(String, String), DateTime<Utc>>,
+    /// Per-member room notices (dissolved rooms) and whether each has
+    /// reached a device. Mirrors the `room_notices` table.
+    room_notices: Vec<(crate::storage::traits::RoomNotice, bool)>,
 }
 
 // ── MemoryStore ──
@@ -403,6 +409,9 @@ impl ConversationRepository for MemoryStore {
                     && c.participants
                         .iter()
                         .any(|p| p.participant.participant_id == human_id)
+                    && !data
+                        .room_hidden
+                        .contains_key(&(c.id.clone(), human_id.to_string()))
             })
             .cloned()
             .collect()
@@ -436,6 +445,7 @@ impl ConversationRepository for MemoryStore {
     async fn delete_permanent(&self, id: &str) -> bool {
         let mut data = self.data.lock().await;
         data.messages.remove(id);
+        data.room_hidden.retain(|(room, _), _| room != id);
         let scope = data
             .conversations
             .iter()
@@ -453,15 +463,49 @@ impl ConversationRepository for MemoryStore {
             .conversations
             .values()
             .filter(|c| {
-                c.deleted_at.is_some()
-                    && c.participants
-                        .iter()
-                        .any(|p| p.participant.participant_id == human_id)
+                c.participants
+                    .iter()
+                    .any(|p| p.participant.participant_id == human_id)
             })
-            .cloned()
+            .filter_map(|c| {
+                // A room this member hid is in *their* trash, stamped
+                // with when they hid it.
+                let hidden = data
+                    .room_hidden
+                    .get(&(c.id.clone(), human_id.to_string()))
+                    .copied();
+                let at = c.deleted_at.or(hidden)?;
+                let mut c = c.clone();
+                c.deleted_at = Some(at);
+                Some(c)
+            })
             .collect();
         trashed.sort_by_key(|c| std::cmp::Reverse(c.deleted_at));
         trashed
+    }
+
+    async fn hide_for_human(&self, id: &str, human_id: &str) -> bool {
+        let mut data = self.data.lock().await;
+        let member = data.conversations.values().any(|c| {
+            c.id == id
+                && c.conversation_type == ConversationType::Group
+                && c.participants
+                    .iter()
+                    .any(|p| p.participant.participant_id == human_id)
+        });
+        let key = (id.to_string(), human_id.to_string());
+        if !member || data.room_hidden.contains_key(&key) {
+            return false;
+        }
+        data.room_hidden.insert(key, Utc::now());
+        true
+    }
+
+    async fn unhide_for_human(&self, id: &str, human_id: &str) -> bool {
+        let mut data = self.data.lock().await;
+        data.room_hidden
+            .remove(&(id.to_string(), human_id.to_string()))
+            .is_some()
     }
 }
 
@@ -747,7 +791,13 @@ impl crate::storage::traits::RoomRepository for MemoryStore {
             !(p.participant.participant_id == participant_id
                 && p.role != Some(ParticipantRole::Owner))
         });
-        room.participants.len() != before
+        let removed = room.participants.len() != before;
+        if removed {
+            // The trash flag lives on the membership; it goes with it.
+            data.room_hidden
+                .remove(&(room_id.to_string(), participant_id.to_string()));
+        }
+        removed
     }
 
     async fn room_member_role(
@@ -870,6 +920,32 @@ impl crate::storage::traits::RoomRepository for MemoryStore {
             .find(|c| c.id == room_id)
             .map(|c| c.participants.len())
             .unwrap_or(0)
+    }
+
+    async fn room_notice_add(&self, notice: crate::storage::traits::RoomNotice, delivered: bool) {
+        let mut data = self.data.lock().await;
+        data.room_notices.push((notice, delivered));
+    }
+
+    async fn room_notices_pending(&self, human_id: &str) -> Vec<crate::storage::traits::RoomNotice> {
+        let data = self.data.lock().await;
+        let mut out: Vec<_> = data
+            .room_notices
+            .iter()
+            .filter(|(n, delivered)| !delivered && n.human_id == human_id)
+            .map(|(n, _)| n.clone())
+            .collect();
+        out.sort_by_key(|n| n.created_at);
+        out
+    }
+
+    async fn room_notices_mark_delivered(&self, ids: &[String]) {
+        let mut data = self.data.lock().await;
+        for (n, delivered) in data.room_notices.iter_mut() {
+            if ids.contains(&n.id) {
+                *delivered = true;
+            }
+        }
     }
 }
 

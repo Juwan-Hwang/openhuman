@@ -278,7 +278,16 @@ pub async fn delete_conversation(
         return not_found();
     }
 
-    if app.conversation.soft_delete(&conversation_id).await {
+    // A group room goes to this member's own trash only: the room stays
+    // live for everyone else, and they stay a member.
+    let deleted = if is_group(&app, &conversation_id).await {
+        app.conversation
+            .hide_for_human(&conversation_id, &principal.human.id)
+            .await
+    } else {
+        app.conversation.soft_delete(&conversation_id).await
+    };
+    if deleted {
         (
             StatusCode::OK,
             Json(json!({ "data": { "id": conversation_id, "deleted": true } })),
@@ -301,7 +310,15 @@ pub async fn restore_conversation(
         return not_found();
     }
 
-    if app.conversation.restore(&conversation_id).await {
+    // A group room comes back for this member only.
+    let restored = if is_group(&app, &conversation_id).await {
+        app.conversation
+            .unhide_for_human(&conversation_id, &principal.human.id)
+            .await
+    } else {
+        app.conversation.restore(&conversation_id).await
+    };
+    if restored {
         (
             StatusCode::OK,
             Json(json!({ "data": { "id": conversation_id, "deleted": false } })),
@@ -322,6 +339,23 @@ pub async fn delete_conversation_permanent(
 ) -> impl IntoResponse {
     if !owns_conversation(&app, &conversation_id, &principal.human.id).await {
         return not_found();
+    }
+
+    // A group room is shared: destroying it here would erase it for every
+    // member. Removing one is leaving it (`POST /v1/rooms/:id/leave`) —
+    // which dissolves it when the owner does it.
+    if is_group(&app, &conversation_id).await {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": {
+                    "message": "A group is removed by leaving it: POST /v1/rooms/:id/leave.",
+                    "type": "invalid_request_error",
+                    "code": "room_use_leave",
+                }
+            })),
+        )
+            .into_response();
     }
 
     if app.conversation.delete_permanent(&conversation_id).await {
@@ -359,6 +393,14 @@ async fn owns_conversation(app: &AppState, conversation_id: &str, human_id: &str
         .await
         .iter()
         .any(|c| c.id == conversation_id)
+}
+
+async fn is_group(app: &AppState, conversation_id: &str) -> bool {
+    app.conversation
+        .get(conversation_id)
+        .await
+        .map(|c| c.conversation_type == crate::model::conversation::ConversationType::Group)
+        .unwrap_or(false)
 }
 
 fn not_found() -> axum::response::Response {
