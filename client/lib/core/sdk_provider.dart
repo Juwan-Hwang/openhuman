@@ -1062,11 +1062,17 @@ class TrashListNotifier extends StateNotifier<TrashListState> {
       if (!mounted) return;
       state = state.copyWith(
         entries: [
+          // Same fields as the live list, so a trashed room keeps its
+          // name and face instead of reading as an unnamed person.
           for (final c in trashed)
             ConversationInfo(
               id: c.id,
               agentId: c.agentId ?? '',
               agentName: c.agentName ?? c.agentId ?? '',
+              isGroup: isRoomEntry(c),
+              title: c.title,
+              memberCount: c.memberCount,
+              lastMessageTime: c.lastMessageAt,
             ),
         ],
         status: ConversationListStatus.ready,
@@ -1132,14 +1138,13 @@ class TrashListNotifier extends StateNotifier<TrashListState> {
   }
 
   /// Empty the trash for good. Returns how many were destroyed.
+  ///
+  /// Rooms go through [removeTrashedRoom] with the removal
+  /// [trashedRoomRemoval] picks for each; everything else is destroyed.
   Future<int> destroyAll() async {
     final items = [...state.entries];
-    final client = _ref.read(openHumanClientProvider);
     final results = await Future.wait(
-      items.map(
-        (c) =>
-            client.deleteConversationPermanently(c.id).catchError((_) => false),
-      ),
+      items.map((c) => _destroyOne(c).catchError((_) => false)),
     );
     if (!mounted) return 0;
     final gone = {
@@ -1152,9 +1157,24 @@ class TrashListNotifier extends StateNotifier<TrashListState> {
     return gone.length;
   }
 
+  Future<bool> _destroyOne(ConversationInfo c) async {
+    if (!c.isGroup) {
+      return _ref
+          .read(openHumanClientProvider)
+          .deleteConversationPermanently(c.id);
+    }
+    final how = await trashedRoomRemoval(c.id);
+    if (how == null) return false;
+    return removeTrashedRoom(c.id, how, drop: false);
+  }
+
+  /// Destroy one 1:1 conversation for good. Rooms take
+  /// [removeTrashedRoom]: the conversation route cannot delete a room.
   Future<bool> destroy(String conversationId) async {
     final client = _ref.read(openHumanClientProvider);
-    final ok = await client.deleteConversationPermanently(conversationId);
+    final ok = await client
+        .deleteConversationPermanently(conversationId)
+        .catchError((_) => false);
     if (!ok || !mounted) return false;
 
     state = state.copyWith(
@@ -1162,7 +1182,81 @@ class TrashListNotifier extends StateNotifier<TrashListState> {
     );
     return true;
   }
+
+  /// What permanently deleting this trashed room means for me: the owner
+  /// dissolves it, a member leaves it. `null` when the server cannot say
+  /// (offline, or I am no longer in it).
+  ///
+  /// This is the one place that decides the semantics; change it here.
+  Future<TrashedRoomRemoval?> trashedRoomRemoval(String roomId) async {
+    final client = _ref.read(openHumanClientProvider);
+    final me = _ref.read(currentHumanProvider)?.id ?? client.currentHuman?.id;
+    try {
+      final room = await client.getRoom(roomId);
+      final members = ((room['members'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>();
+      final mine = members.where((m) => me != null && memberId(m) == me);
+      if (mine.isEmpty) return null;
+      return mine.first['role'] == 'owner'
+          ? TrashedRoomRemoval.dissolve
+          : TrashedRoomRemoval.leave;
+    } catch (e) {
+      debugPrint('[Trash] room lookup failed: $e');
+      return null;
+    }
+  }
+
+  /// Permanently remove a trashed room.
+  ///
+  /// The server has no separate "dissolve" route: `POST /v1/rooms/:id/leave`
+  /// from the owner revokes the room's keys, tells the members and deletes
+  /// the room with its messages; from a member it only takes them out.
+  /// `DELETE /v1/conversations/:id/permanent` must not be used for a room:
+  /// it skips all of that and fails outright once the room ever had a
+  /// caller key, which is why deleting a room from the trash used to do
+  /// nothing.
+  ///
+  /// Trashing is a flag on the room itself, so a member who leaves puts
+  /// the room back first; otherwise it stays hidden for everyone else.
+  Future<bool> removeTrashedRoom(
+    String roomId,
+    TrashedRoomRemoval how, {
+    bool drop = true,
+  }) async {
+    final client = _ref.read(openHumanClientProvider);
+    try {
+      if (how == TrashedRoomRemoval.leave) {
+        await client.restoreConversation(roomId).catchError((_) => false);
+      }
+      final ok = await client.leaveRoom(roomId);
+      if (!ok) return false;
+    } catch (e) {
+      debugPrint('[Trash] room removal failed: $e');
+      return false;
+    }
+    if (drop && mounted) {
+      state = state.copyWith(
+        entries: state.entries.where((c) => c.id != roomId).toList(),
+      );
+    }
+    return true;
+  }
 }
+
+/// What permanently deleting a trashed room does (see
+/// [TrashListNotifier.trashedRoomRemoval]).
+enum TrashedRoomRemoval {
+  /// I own it: the room goes for every member, messages included.
+  dissolve,
+
+  /// I am a member: I leave; everyone else keeps it.
+  leave,
+}
+
+/// Whether a history row is a room. The type is authoritative; room ids
+/// carry a `room_` prefix, which covers a row that came back without one.
+bool isRoomEntry(oh.HistoryConversation c) =>
+    c.isGroup || (c.type == null && c.id.startsWith('room_'));
 
 /// Agent display names keyed by id, for whatever needs to look one up.
 final agentNamesProvider = FutureProvider<Map<String, String>>((ref) async {

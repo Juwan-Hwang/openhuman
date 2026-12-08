@@ -731,11 +731,18 @@ class _TrashSheetState extends ConsumerState<_TrashSheet> {
   }
 
   Future<void> _emptyTrash(TrashListNotifier notifier, int count) async {
+    final rooms =
+        ref.read(trashListProvider).entries.where((c) => c.isGroup).length;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('清空废纸篓'),
-        content: Text('将永久删除 $count 个对话。此操作无法撤销。'),
+        content: Text(
+          rooms == 0
+              ? '将永久删除 $count 个对话。此操作无法撤销。'
+              : '将永久删除 $count 个对话。其中 $rooms 个群聊：你是群主的会被解散，'
+                  '所有成员都会失去这个群和聊天记录；其余的你会退出。此操作无法撤销。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -832,95 +839,10 @@ class _TrashSheetState extends ConsumerState<_TrashSheet> {
                     itemCount: trash.entries.length,
                     itemBuilder: (context, index) {
                       final item = trash.entries[index];
-                      final caller = Caller.parse(item.agentName);
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: Sp.x2,
-                          vertical: Sp.x2,
-                        ),
-                        child: Row(
-                          children: [
-                            PersonAvatar(
-                              name: caller.name,
-                              anonymous: caller.anonymous,
-                              size: Sz.avatarSm,
-                            ),
-                            const SizedBox(width: Sp.x3),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    caller.name,
-                                    style: Ty.name.copyWith(color: Dk.t1Soft),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  // Unnamed callers are told apart by
-                                  // what the server calls them.
-                                  if ((caller.via ??
-                                          (caller.anonymous
-                                              ? caller.raw
-                                              : null)) !=
-                                      null)
-                                    Text(
-                                      caller.via ?? caller.raw,
-                                      style: Ty.small.copyWith(
-                                        fontSize: 11.5,
-                                        color: Dk.t3,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            DkButton(
-                              label: '恢复',
-                              glyph: Glyph.restore,
-                              dense: true,
-                              onTap: () async {
-                                final ok = await notifier.restore(item.id);
-                                if (!context.mounted) return;
-                                toast(context, ok ? '已恢复' : '无法恢复');
-                              },
-                            ),
-                            const SizedBox(width: Sp.x1),
-                            DkIconButton(
-                              glyph: Glyph.trash,
-                              label: '永久删除',
-                              color: Dk.danger,
-                              glyphSize: Sz.glyphSm,
-                              onTap: () async {
-                                final confirmed = await showDialog<bool>(
-                                  context: context,
-                                  builder: (dialogContext) => AlertDialog(
-                                    title: const Text('永久删除'),
-                                    content: const Text(
-                                      '此操作无法撤销。',
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () => Navigator.of(
-                                          dialogContext,
-                                        ).pop(false),
-                                        child: const Text('取消'),
-                                      ),
-                                      FilledButton(
-                                        onPressed: () => Navigator.of(
-                                          dialogContext,
-                                        ).pop(true),
-                                        child: const Text('永久删除'),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                                if (confirmed != true || !context.mounted) {
-                                  return;
-                                }
-                                await notifier.destroy(item.id);
-                              },
-                            ),
-                          ],
-                        ),
+                      return _TrashRow(
+                        key: ValueKey('trash-row-${item.id}'),
+                        item: item,
+                        notifier: notifier,
                       );
                     },
                   ),
@@ -929,6 +851,154 @@ class _TrashSheetState extends ConsumerState<_TrashSheet> {
       ),
     );
   }
+}
+
+/// One discarded conversation: a room by its name and group face, a
+/// person by the name the sidebar uses.
+class _TrashRow extends StatelessWidget {
+  const _TrashRow({super.key, required this.item, required this.notifier});
+
+  final ConversationInfo item;
+  final TrashListNotifier notifier;
+
+  @override
+  Widget build(BuildContext context) {
+    final caller = item.caller;
+    final String? sub = item.isGroup
+        ? (item.memberCount == null ? '群聊' : '群聊 · ${item.memberCount} 人')
+        : (caller.via ?? (caller.anonymous ? caller.raw : null));
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Sp.x2, vertical: Sp.x2),
+      child: Row(
+        children: [
+          item.isGroup
+              ? RoomAvatar(title: item.displayName, size: Sz.avatarSm)
+              : PersonAvatar(
+                  name: caller.name,
+                  anonymous: caller.anonymous,
+                  size: Sz.avatarSm,
+                ),
+          const SizedBox(width: Sp.x3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.displayName,
+                  style: Ty.name.copyWith(color: Dk.t1Soft),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                // Unnamed callers are told apart by what the server
+                // calls them; a room says it is one.
+                if (sub != null)
+                  Text(
+                    sub,
+                    style: Ty.small.copyWith(fontSize: 11.5, color: Dk.t3),
+                  ),
+              ],
+            ),
+          ),
+          DkButton(
+            key: ValueKey('trash-restore-${item.id}'),
+            label: '恢复',
+            glyph: Glyph.restore,
+            dense: true,
+            onTap: () async {
+              final ok =
+                  await notifier.restore(item.id).catchError((_) => false);
+              if (!context.mounted) return;
+              toast(context, ok ? '已恢复' : '无法恢复，请稍后再试');
+            },
+          ),
+          const SizedBox(width: Sp.x1),
+          DkIconButton(
+            key: ValueKey('trash-destroy-${item.id}'),
+            glyph: Glyph.trash,
+            label: item.isGroup ? '解散或退出群聊' : '永久删除',
+            color: Dk.danger,
+            glyphSize: Sz.glyphSm,
+            onTap: () => item.isGroup
+                ? _removeRoom(context)
+                : _destroyConversation(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _destroyConversation(BuildContext context) async {
+    final confirmed = await _confirm(
+      context,
+      title: '永久删除',
+      body: '此操作无法撤销。',
+      action: '永久删除',
+    );
+    if (!confirmed || !context.mounted) return;
+    final ok = await notifier.destroy(item.id);
+    if (!context.mounted) return;
+    Haptic.tick();
+    toast(context, ok ? '已永久删除' : '无法删除，请稍后再试');
+  }
+
+  /// Owner: dissolve; member: leave (see
+  /// [TrashListNotifier.trashedRoomRemoval]).
+  Future<void> _removeRoom(BuildContext context) async {
+    final how = await notifier.trashedRoomRemoval(item.id);
+    if (!context.mounted) return;
+    if (how == null) {
+      Haptic.warn();
+      toast(context, '无法删除群聊：没能确认你在群里的身份，请稍后再试');
+      return;
+    }
+    final dissolve = how == TrashedRoomRemoval.dissolve;
+    final confirmed = await _confirm(
+      context,
+      title: dissolve ? '解散群聊？' : '退出群聊？',
+      body: dissolve
+          ? '所有成员都会失去这个群和聊天记录。此操作无法撤销。'
+          : '你将退出“${item.displayName}”，其他成员不受影响。',
+      action: dissolve ? '解散群聊' : '退出群聊',
+    );
+    if (!confirmed || !context.mounted) return;
+    final ok = await notifier.removeTrashedRoom(item.id, how);
+    if (!context.mounted) return;
+    if (ok) {
+      Haptic.tick();
+      toast(context, dissolve ? '群聊已解散' : '已退出群聊');
+    } else {
+      Haptic.warn();
+      toast(context, dissolve ? '无法解散群聊，请稍后再试' : '无法退出群聊，请稍后再试');
+    }
+  }
+}
+
+Future<bool> _confirm(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String action,
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(title),
+      content: Text(body),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const ValueKey('trash-destroy-confirm'),
+          style: FilledButton.styleFrom(backgroundColor: Dk.danger),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(action),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
 }
 
 /// Ask for a remark name — what this person is called here — and apply it.
