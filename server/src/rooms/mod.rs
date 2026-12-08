@@ -576,6 +576,23 @@ impl RoomHub {
             .retain(|(r, _, _), _| r != room_id);
     }
 
+    /// Forget one caller key in a room: its listing, parked invocations and
+    /// open streams. Used when the owner removes that person; their key is
+    /// revoked separately, so they cannot come back on it.
+    pub async fn drop_caller(&self, room_id: &str, key_id: &str) {
+        let hit = |(r, k, _): &TripleKey| r == room_id && k == key_id;
+        self.callers.lock().await.retain(|t, _| !hit(t));
+        self.pending.lock().await.retain(|t, _| !hit(t));
+        self.empty_streaks.lock().await.retain(|t, _| !hit(t));
+        let mut streams = self.streams.lock().await;
+        let doomed: Vec<TripleKey> = streams.keys().filter(|t| hit(t)).cloned().collect();
+        for key in doomed {
+            if let Some(entry) = streams.remove(&key) {
+                entry.handle.abort();
+            }
+        }
+    }
+
     /// The instant at which the room last saw any message — the deep-idle
     /// clock the segmenter watches. Read from the hub's publish-fed cache;
     /// the log is the fallback after a hub restart.

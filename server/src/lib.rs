@@ -579,6 +579,10 @@ pub fn build_router(state: AppState) -> Router {
                 "/v1/rooms/:room_id/caller-keys",
                 post(api::rooms::create_caller_key),
             )
+            .route(
+                "/v1/rooms/:room_id/caller-keys/:key_id",
+                delete(api::rooms::remove_caller),
+            )
             // Caller ingress (§5.2): the room prefix carries the same
             // three wires plus the /v1/v1 alias and per-room models.
             .route(

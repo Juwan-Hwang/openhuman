@@ -600,6 +600,36 @@ pub async fn room_callers(
 
 // ── Room-bound caller keys ──
 
+/// The owner removes someone who joined from their own tool: their room
+/// key is revoked, their open stream is cut, and the room hears they left.
+pub async fn remove_caller(
+    State(app): State<AppState>,
+    principal: axum::Extension<AuthPrincipal>,
+    Path((room_id, key_id)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_room(&app, &room_id).await?;
+    let owner_id = actor(&principal);
+    require_owner(&app, &room_id, &owner_id).await?;
+    let caller = app
+        .rooms
+        .callers(&room_id)
+        .await
+        .into_iter()
+        .find(|c| c.key_id == key_id);
+    let Some(caller) = caller else {
+        return Err(err(
+            StatusCode::NOT_FOUND,
+            "not_a_caller",
+            "Nobody joined this room with that key.",
+        ));
+    };
+    app.identity.revoke_key(&owner_id, &key_id).await;
+    app.rooms.drop_caller(&room_id, &key_id).await;
+    let event = protocol::room_member_left(&room_id, &key_id, &caller.display_name, "kicked");
+    crate::rooms::broadcast_event(&app, &room_id, &event).await;
+    Ok(Json(json!({"removed": key_id})))
+}
+
 #[derive(Deserialize)]
 pub struct CreateCallerKey {
     /// Required display name, e.g. "小明的 Claude Code" — used as the
