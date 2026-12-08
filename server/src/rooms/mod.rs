@@ -183,6 +183,10 @@ pub struct CallerInfo {
     pub session_tag: String,
     pub display_name: String,
     pub tools: Vec<String>,
+    /// The full declarations behind `tools` (name, description, parameter
+    /// schema), so the owner's console can draw a form instead of a raw
+    /// JSON box. Same order as `tools`; empty when the request sent none.
+    pub tool_specs: Vec<Value>,
     pub last_seen: std::time::Instant,
 }
 
@@ -352,6 +356,7 @@ impl RoomHub {
         session_key: &str,
         handle: AbortHandle,
         tools: Vec<String>,
+        tool_specs: Vec<Value>,
         display_name: &str,
         session_tag: &str,
     ) -> StreamGuard {
@@ -373,6 +378,7 @@ impl RoomHub {
                 session_tag: session_tag.to_string(),
                 display_name: display_name.to_string(),
                 tools,
+                tool_specs,
                 last_seen: std::time::Instant::now(),
             },
         );

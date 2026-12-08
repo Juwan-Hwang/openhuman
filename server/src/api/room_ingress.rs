@@ -72,6 +72,28 @@ fn declared_tool_names(req: &ChatCompletionRequest) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The full tool declarations the request carried, flattened to what a
+/// form needs: `{name, description, parameters}`.
+fn declared_tool_specs(req: &ChatCompletionRequest) -> Vec<Value> {
+    req.tools
+        .as_ref()
+        .and_then(|t| t.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| {
+                    let f = t.get("function")?;
+                    let name = f.get("name")?.as_str()?;
+                    Some(json!({
+                        "name": name,
+                        "description": f.get("description").cloned().unwrap_or(Value::Null),
+                        "parameters": f.get("parameters").cloned().unwrap_or(Value::Null),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Short per-session tag for UI attribution (§10.2): the first 4 hex of
 /// the session key's digest.
 fn session_tag(session_key: &str) -> String {
@@ -323,6 +345,7 @@ pub async fn room_chat_completions(
             &session_key,
             pump_task.abort_handle(),
             tools,
+            declared_tool_specs(&req),
             &principal.agent.name,
             &session_tag(&session_key),
         )

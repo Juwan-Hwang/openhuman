@@ -427,6 +427,10 @@ pub async fn leave_room(
         Some(_) => {
             app.room.room_remove_member(&room_id, &human_id).await;
             crate::rooms::broadcast_event(&app, &room_id, &event).await;
+            // Their other devices close the room too.
+            app.connections
+                .send_to_human(&human_id, &protocol::event_to_json(&event))
+                .await;
         }
         None => {
             return Err(err(
@@ -470,6 +474,11 @@ pub async fn kick_member(
         .unwrap_or_else(|| pid.clone());
     let event = protocol::room_member_left(&room_id, &pid, &name, "kicked");
     crate::rooms::broadcast_event(&app, &room_id, &event).await;
+    // The fanout resolves membership after the removal, so the person who
+    // was kicked would never hear it: tell them directly.
+    app.connections
+        .send_to_human(&pid, &protocol::event_to_json(&event))
+        .await;
     Ok(Json(json!({"kicked": pid})))
 }
 
@@ -577,7 +586,11 @@ pub async fn room_callers(
             "key_id": c.key_id,
             "session": c.session_tag,
             "display_name": format!("{} · {}", c.display_name, c.session_tag),
-            "tools": c.tools,
+            "tools": if c.tool_specs.len() == c.tools.len() && !c.tools.is_empty() {
+                json!(c.tool_specs)
+            } else {
+                json!(c.tools)
+            },
             "live": live,
             "last_seen_secs": c.last_seen.elapsed().as_secs(),
         }));
