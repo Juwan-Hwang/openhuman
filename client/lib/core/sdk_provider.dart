@@ -303,8 +303,13 @@ final roomInfoProvider =
     // 403 not_a_member: I was removed while away.
     if (e.toString().contains('not_a_member')) {
       ref.read(conversationListProvider.notifier).markRemoved(roomId);
+      return null;
     }
-    return null;
+    // A slow or dropped request is not "no members": keep trying in the
+    // background instead of caching the failure until someone joins.
+    final retry = Timer(const Duration(seconds: 3), ref.invalidateSelf);
+    ref.onDispose(retry.cancel);
+    rethrow;
   }
 });
 

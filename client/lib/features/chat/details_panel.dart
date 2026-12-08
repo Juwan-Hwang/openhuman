@@ -392,12 +392,19 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
         else if (room == null)
           Padding(
             padding: const EdgeInsets.all(Sp.x2),
-            child: Text(
-              ref.watch(removedRoomsProvider).contains(info.id)
-                  ? '你已不在此群聊中'
-                  : '无法加载成员',
-              style: Ty.small.copyWith(color: Dk.t3),
-            ),
+            child: ref.watch(removedRoomsProvider).contains(info.id)
+                ? Text(
+                    '你已不在此群聊中',
+                    style: Ty.small.copyWith(color: Dk.t3),
+                  )
+                : InkWell(
+                    key: const ValueKey('room-members-retry'),
+                    onTap: () => ref.invalidate(roomInfoProvider(info.id)),
+                    child: Text(
+                      '成员加载中断，正在重试（点这里立即重试）',
+                      style: Ty.small.copyWith(color: Dk.t3),
+                    ),
+                  ),
           )
         else
           _Group(
