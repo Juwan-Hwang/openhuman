@@ -53,6 +53,9 @@ final taskOutcomesProvider =
 /// from the other side clears the mark.
 final turnEndedProvider = StateProvider<Set<String>>((ref) => const {});
 
+/// Why my message did not go out when the room no longer has me.
+const String kNotAMember = '未发送：你已不在此群聊中';
+
 class ChatController extends StateNotifier<List<types.Message>> {
   ChatController(this._ref) : super(const []) {
     _init();
@@ -62,7 +65,6 @@ class ChatController extends StateNotifier<List<types.Message>> {
 
   StreamSubscription<oh.MessageReceivedData>? _messageSub;
   StreamSubscription<oh.OpenHumanEvent>? _rawEventSub;
-  StreamSubscription<oh.ReplyDeliveredData>? _replyAckSub;
   StreamSubscription<oh.ConnectionState>? _connSub;
   StreamSubscription<oh.AsyncInvocationCreatedData>? _asyncSub;
   ProviderSubscription<String?>? _activeConvSub;
@@ -90,7 +92,6 @@ class ChatController extends StateNotifier<List<types.Message>> {
 
     _messageSub = client.messages.listen(_onMessageReceived);
     _rawEventSub = client.rawEvents.listen(_onRawEvent);
-    _replyAckSub = client.replyAcks.listen(_onReplyDelivered);
     _asyncSub = client.asyncInvocations.listen(
       (a) => _invocations[a.conversationId] = a.invocationId,
     );
@@ -199,7 +200,49 @@ class ChatController extends StateNotifier<List<types.Message>> {
         final r = event.data['request'];
         final id = event.data['message_id'];
         if (r is Map<String, dynamic> && id is String) _requests[id] = r;
+      case 'reply.delivered':
+        _onReplyDelivered(
+          event.conversationId,
+          event.data['delivered'] == true,
+        );
+      case 'error':
+        if (event.data['code'] == 'not_a_member') {
+          _onNotAMember(event.conversationId);
+        }
     }
+  }
+
+  bool _isGroup(String conversationId) => _ref
+      .read(conversationListProvider)
+      .entries
+      .any((c) => c.id == conversationId && c.isGroup);
+
+  /// My newest message here that has not been confirmed yet.
+  int _newestUnconfirmed(List<types.Message> bucket) => bucket.indexWhere(
+        (m) =>
+            m.author.id == _humanUser.id &&
+            (m.status == types.Status.sent ||
+                m.status == types.Status.sending),
+      );
+
+  void _fail(String conversationId, String why) {
+    final bucket = _byConversation[conversationId];
+    if (bucket == null) return;
+    final i = _newestUnconfirmed(bucket);
+    if (i < 0) return;
+    bucket[i] = bucket[i].copyWith(
+      status: types.Status.error,
+      metadata: {...?bucket[i].metadata, kFailure: why},
+    );
+    _ref.read(conversationListProvider.notifier).markFailed(conversationId);
+    _publish(conversationId);
+  }
+
+  /// The server turned my message down: I am not in this room any more.
+  /// It did not go out, and the room closes for me.
+  void _onNotAMember(String conversationId) {
+    _fail(conversationId, kNotAMember);
+    _ref.read(conversationListProvider.notifier).markRemoved(conversationId);
   }
 
   void _onMessageReceived(oh.MessageReceivedData data) {
@@ -242,11 +285,16 @@ class ChatController extends StateNotifier<List<types.Message>> {
     _publish(data.conversationId);
   }
 
-  /// `reply.delivered`: my newest "已发出" reply here reached them.
-  void _onReplyDelivered(oh.ReplyDeliveredData data) {
-    final conversationId = _ref.read(activeConversationIdProvider);
-    final bucket =
-        conversationId == null ? null : _byConversation[conversationId];
+  /// `reply.delivered`: my newest "已发出" reply here reached them — or,
+  /// in a room, `delivered: false` means the room did not take it.
+  void _onReplyDelivered(String conversationId, bool delivered) {
+    if (!delivered) {
+      // In a 1:1 chat false only means nobody was waiting: it is queued
+      // for their next request, and stays "已发送".
+      if (_isGroup(conversationId)) _fail(conversationId, '未发送');
+      return;
+    }
+    final bucket = _byConversation[conversationId];
     if (bucket == null) return;
     for (var i = 0; i < bucket.length; i++) {
       final msg = bucket[i];
@@ -255,7 +303,7 @@ class ChatController extends StateNotifier<List<types.Message>> {
         break;
       }
     }
-    _publish(conversationId!);
+    _publish(conversationId);
   }
 
   String? _conversationForSend() {
@@ -281,6 +329,8 @@ class ChatController extends StateNotifier<List<types.Message>> {
     if (text.trim().isEmpty) return false;
     final conversationId = _conversationForSend();
     if (conversationId == null) return false;
+    // A room I was removed from takes nothing.
+    if (_ref.read(removedRoomsProvider).contains(conversationId)) return false;
     final tempId = 'outgoing_${DateTime.now().microsecondsSinceEpoch}';
     final bucket = _byConversation.putIfAbsent(conversationId, () => []);
     bucket.insert(
@@ -310,11 +360,19 @@ class ChatController extends StateNotifier<List<types.Message>> {
         _replace(
           conversationId,
           id,
-          (m) => m.status == types.Status.delivered
+          // The server may already have answered (delivered, or turned
+          // it down) before the socket write resolved.
+          (m) => m.status == types.Status.delivered ||
+                  m.status == types.Status.error
               ? m
               : m.copyWith(status: types.Status.sent),
         );
-        list.markSent(conversationId);
+        final settled = _byConversation[conversationId]
+            ?.where((m) => m.id == id)
+            .firstOrNull;
+        if (settled?.status != types.Status.error) {
+          list.markSent(conversationId);
+        }
       },
       onError: (Object e) {
         debugPrint('[Chat] send failed: $e');
@@ -553,7 +611,6 @@ class ChatController extends StateNotifier<List<types.Message>> {
   void dispose() {
     _messageSub?.cancel();
     _rawEventSub?.cancel();
-    _replyAckSub?.cancel();
     _connSub?.cancel();
     _asyncSub?.cancel();
     _activeConvSub?.close();

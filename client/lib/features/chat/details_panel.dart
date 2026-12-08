@@ -393,7 +393,9 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
           Padding(
             padding: const EdgeInsets.all(Sp.x2),
             child: Text(
-              '无法加载成员',
+              ref.watch(removedRoomsProvider).contains(info.id)
+                  ? '你已不在此群聊中'
+                  : '无法加载成员',
               style: Ty.small.copyWith(color: Dk.t3),
             ),
           )

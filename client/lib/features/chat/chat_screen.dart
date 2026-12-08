@@ -415,6 +415,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final headcount = isGroup && activeConvId != null
         ? ref.watch(roomHeadcountProvider(activeConvId))
         : null;
+    final removedFromRoom = isGroup &&
+        activeConvId != null &&
+        ref.watch(removedRoomsProvider).contains(activeConvId);
     final topBar = _TopBar(
       compact: fit.isCompact,
       title: activeInfo?.displayName ?? human?.displayName ?? 'OpenHuman',
@@ -516,8 +519,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         meId: humanUser.id,
                         mentions: mentionNames,
                         waitingOnMe: waitingOnMe,
-                        onRetry:
-                            ref.read(chatControllerProvider.notifier).retry,
+                        // Sending again into a room that dropped me
+                        // fails the same way.
+                        onRetry: removedFromRoom
+                            ? null
+                            : ref.read(chatControllerProvider.notifier).retry,
                       ),
                     ),
                     Composer(
@@ -525,6 +531,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       // leaks into someone else's chat.
                       key: ValueKey('composer-$activeConvId'),
                       enabled: true,
+                      closed: removedFromRoom ? '你已不在此群聊中，无法发送消息' : null,
                       ended: _turnEnded,
                       onSend: sendText,
                       // Nothing to end before anyone has written, and

@@ -50,7 +50,12 @@ class Composer extends StatefulWidget {
     this.offline = false,
     this.fileTypes,
     this.onSendFiles,
+    this.closed,
   });
+
+  /// Why nothing can be written here at all ("你已不在此群聊中"). Set, the
+  /// field gives way to the reason.
+  final String? closed;
 
   /// False after I ended the turn ([onReopen] opens it again).
   /// The turn was ended; the composer waits for their next message.
@@ -244,6 +249,13 @@ class _ComposerState extends State<Composer> {
       (phone ? Sp.x3 : Sp.x5) + MediaQuery.viewPaddingOf(context).bottom,
     );
 
+    if (widget.closed != null) {
+      return Padding(
+        padding: pad,
+        child: _Closed(reason: widget.closed!),
+      );
+    }
+
     if (!widget.enabled) {
       return Padding(
         padding: pad,
@@ -434,6 +446,39 @@ class _Ended extends StatelessWidget {
               dense: !Touch.primary,
               onTap: onReopen,
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The composer when this conversation takes nothing from me.
+class _Closed extends StatelessWidget {
+  const _Closed({required this.reason});
+  final String reason;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('composer-closed'),
+      padding: const EdgeInsets.symmetric(horizontal: Sp.x4, vertical: Sp.x3),
+      decoration: BoxDecoration(
+        color: Dk.p1,
+        borderRadius: BorderRadius.circular(Rd.lg),
+        border: Border.all(color: Dk.line),
+      ),
+      child: Row(
+        children: [
+          GlyphIcon(Glyph.alert, size: Sz.glyphSm, color: Dk.t3),
+          const SizedBox(width: Sp.x25),
+          Expanded(
+            child: Text(
+              reason,
+              style: Ty.small.copyWith(fontSize: 12.5),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );
