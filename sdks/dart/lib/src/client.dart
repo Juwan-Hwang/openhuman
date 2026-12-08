@@ -716,7 +716,7 @@ class OpenHumanClient {
     );
   }
 
-  /// AI callers reachable in a room (member), newest first. Each entry has
+  /// People who joined a room from their own tool (member), newest first. Each entry has
   /// `target` (pass it to [invokeTool] in a room), `display_name`,
   /// `session`, `tools` (names its last request declared) and `live`
   /// (false between two segments; a call made then runs on its next
@@ -1106,6 +1106,15 @@ class OpenHumanClient {
   /// Remove a member from a room (owner only).
   Future<bool> removeRoomMember(String roomId, String participantId) =>
       _send('/v1/rooms/$roomId/members/$participantId', method: 'DELETE');
+
+  /// Remove someone who joined a room from their own tool (owner only):
+  /// their room caller key is revoked and their stream cut. [keyId] is
+  /// the `key_id` from [listRoomCallers]. The room hears
+  /// `room.member_left` with `participant_id` = [keyId].
+  Future<bool> removeRoomCaller(String roomId, String keyId) => _send(
+        '/v1/rooms/$roomId/caller-keys/${Uri.encodeComponent(keyId)}',
+        method: 'DELETE',
+      );
 
   /// The model name callers use, and whether it is pinned.
   Future<ModelName> modelName() async {

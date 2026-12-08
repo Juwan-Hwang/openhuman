@@ -445,6 +445,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final removedFromRoom = isGroup &&
         activeConvId != null &&
         ref.watch(removedRoomsProvider).contains(activeConvId);
+    // Who joined from their own tool, by the session tag their messages
+    // carry: their name is the room key's display name.
+    final joinerNames = <String, String>{
+      if (isGroup && activeConvId != null)
+        for (final j in roomCallerPeople(
+          ref.watch(roomCallersProvider(activeConvId)).valueOrNull ??
+              const [],
+        ))
+          for (final t in j.tags) t: j.name,
+    };
     final topBar = _TopBar(
       compact: fit.isCompact,
       title: activeInfo?.displayName ?? human?.displayName ?? 'OpenHuman',
@@ -453,7 +463,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           : isGroup
               ? RoomAvatar(
                   title: activeInfo.displayName,
-                  members: mentionNames,
+                  // Everyone the headcount counts, tool joiners too.
+                  members: ref.watch(roomFaceNamesProvider(activeInfo.id)),
                   size: fit.isCompact ? Sz.avatarSm : Sz.avatar,
                 )
               : PersonAvatar(
@@ -552,6 +563,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               ],
                         meId: humanUser.id,
                         mentions: mentionNames,
+                        room: isGroup,
+                        joinerNames: joinerNames,
                         waitingOnMe: waitingOnMe,
                         // Sending again into a room that dropped me
                         // fails the same way.

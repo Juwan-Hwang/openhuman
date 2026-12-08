@@ -205,6 +205,32 @@ class Caller {
     return Caller(person: s, tool: tool, tag: tag, raw: raw);
   }
 
+  /// In a room, someone who joined from their own tool is named by their
+  /// room key's display name — the name the member list shows — even
+  /// when that name is only a tool ("Workbuddy · a3f9" is Workbuddy, not
+  /// 未命名联系人). [byTag] maps a session tag to that display name, from
+  /// the room's joiner list; without a match the name the message carried
+  /// (minus its tag) stands. A bare id stays unnamed.
+  Caller inRoom({Map<String, String> byTag = const {}}) {
+    if (!anonymous) return this;
+    var name = tag == null ? null : byTag[tag];
+    if (name == null || name.trim().isEmpty) {
+      var s = raw;
+      if (tag != null && s.endsWith(tag!)) {
+        final dot = s.lastIndexOf('·');
+        if (dot > 0) s = s.substring(0, dot);
+      }
+      name = s.trim();
+    }
+    name = name.trim();
+    if (name.isEmpty || _idRe.hasMatch(name)) return this;
+    // "Workbuddy 通过 WorkBuddy" says the same thing twice.
+    final shownTool = toolNamed(name) != null && toolNamed(name) == tool
+        ? null
+        : tool;
+    return Caller(person: name, tool: shownTool, tag: tag, raw: raw);
+  }
+
   @override
   String toString() => 'Caller(person: $person, tool: $tool, tag: $tag)';
 }

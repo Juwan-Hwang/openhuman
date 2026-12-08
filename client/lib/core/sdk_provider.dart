@@ -340,7 +340,10 @@ class RoomCaller {
     required this.sessions,
     required this.live,
     required this.tools,
+    this.tags = const [],
   });
+
+  /// The caller key's id (`key_…`): what the owner removes them by.
   final String keyId;
 
   /// The key's name, without the session tag.
@@ -348,6 +351,10 @@ class RoomCaller {
   final int sessions;
   final bool live;
   final int tools;
+
+  /// The session tags of their open windows ("a3f9"): the tag their
+  /// room messages carry after the name.
+  final List<String> tags;
 }
 
 /// Callers grouped by key: one person with two windows counts once.
@@ -375,9 +382,29 @@ List<RoomCaller> roomCallerPeople(List<Map<String, dynamic>> callers) {
             .map((t) => t is Map ? (t['name'] ?? t['id']) : t)
             .toSet()
             .length,
+        tags: [
+          for (final c in e.value)
+            if (c['session'] is String) c['session'] as String,
+        ],
       ),
   ];
 }
+
+/// Everyone in a room by name, for the room's face (header, details,
+/// sidebar): members in the app first, then people who joined from
+/// their own tool. The same people the headcount counts.
+final roomFaceNamesProvider =
+    Provider.family<List<String>, String>((ref, roomId) {
+  final room = ref.watch(roomInfoProvider(roomId)).valueOrNull;
+  final members = ((room?['members'] as List?) ?? const [])
+      .whereType<Map<String, dynamic>>()
+      .map((m) => m['display_name'] as String? ?? '')
+      .where((n) => n.isNotEmpty);
+  final callers = roomCallerPeople(
+    ref.watch(roomCallersProvider(roomId)).valueOrNull ?? const [],
+  ).map((c) => c.name).where((n) => n.isNotEmpty);
+  return [...members, ...callers];
+});
 
 String _stripTag(String name, String? tag) {
   if (tag != null && name.endsWith(' · $tag')) {
@@ -542,6 +569,13 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     final who = e.data['participant_id'] as String?;
     final me = _ref.read(currentHumanProvider)?.id ??
         _ref.read(openHumanClientProvider).currentHuman?.id;
+    // Someone who joined from their own tool (their caller key id): the
+    // member count is people in the app only, so it stays; the joiner
+    // list is fetched again.
+    if (who != null && who.startsWith('key_')) {
+      _refreshCallers(roomId, force: true);
+      return;
+    }
     final c = state.entries.where((c) => c.id == roomId).firstOrNull;
     if (c != null && c.memberCount != null) {
       final delta = e.eventType == 'room.member_joined'

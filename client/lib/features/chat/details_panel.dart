@@ -22,7 +22,6 @@ import '../../widgets/controls.dart';
 import '../../widgets/glyphs.dart';
 import 'agent_runtime_panel.dart';
 import 'conversation_sidebar.dart';
-import 'room_composer.dart';
 import 'room_panel.dart';
 
 /// Pane width limits; resizable from its left edge.
@@ -347,7 +346,7 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
             m['role'] == 'owner' ? 0 : (memberId(m) == me ? 1 : 2);
         return rank(a).compareTo(rank(b));
       });
-    final names = roomMemberNames(room);
+    final names = ref.watch(roomFaceNamesProvider(info.id));
     final client = ref.read(openHumanClientProvider);
     final headcount = ref.watch(roomHeadcountProvider(info.id));
     final callers = roomCallerPeople(
@@ -432,6 +431,9 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
                 _CallerRow(
                   key: ValueKey('member-caller-${a.keyId}'),
                   caller: a,
+                  onRemove: isOwner && a.keyId.startsWith('key_')
+                      ? () => _confirmRemove(a.name, a.keyId, caller: true)
+                      : null,
                 ),
             ],
           ),
@@ -517,7 +519,14 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
     );
   }
 
-  Future<void> _confirmRemove(String name, String participantId) async {
+  /// Remove a member, or (with [caller]) someone who joined from their
+  /// own tool, by their caller key id. Same question either way: both
+  /// are people in the room.
+  Future<void> _confirmRemove(
+    String name,
+    String participantId, {
+    bool caller = false,
+  }) async {
     final ok = await _confirm(
       context,
       title: '移除',
@@ -526,10 +535,12 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
     );
     if (!ok) return;
     await _run(() async {
-      final done = await ref
-          .read(openHumanClientProvider)
-          .removeRoomMember(widget.info.id, participantId);
+      final client = ref.read(openHumanClientProvider);
+      final done = caller
+          ? await client.removeRoomCaller(widget.info.id, participantId)
+          : await client.removeRoomMember(widget.info.id, participantId);
       if (!done) throw StateError('操作未完成');
+      if (caller) ref.invalidate(roomCallersProvider(widget.info.id));
       if (mounted) toast(context, '已移除');
     });
   }
@@ -605,30 +616,32 @@ class _MemberRow extends StatelessWidget {
         children: [
           PersonAvatar(id: id, name: name, size: Sz.avatarSm, me: me),
           const SizedBox(width: Sp.x25),
-          Flexible(
-            child: Text(
-              name,
-              style: Ty.name.copyWith(color: Dk.t1Soft),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          // Name and tags take the row; the remove button sits flush at
+          // its right edge.
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    name,
+                    style: Ty.name.copyWith(color: Dk.t1Soft),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (me) ...[
+                  const SizedBox(width: Sp.x15),
+                  Tag('我'),
+                ],
+                if (owner) ...[
+                  const SizedBox(width: Sp.x15),
+                  Tag('群主', color: Dk.signal, floor: Dk.signalSoft),
+                ],
+              ],
             ),
           ),
-          if (me) ...[
-            const SizedBox(width: Sp.x15),
-            Tag('我'),
-          ],
-          if (owner) ...[
-            const SizedBox(width: Sp.x15),
-            Tag('群主', color: Dk.signal, floor: Dk.signalSoft),
-          ],
-          const Spacer(),
           if (onRemove != null)
-            DkIconButton(
-              glyph: Glyph.close,
-              label: '移除',
-              glyphSize: Sz.glyphXs,
-              onTap: onRemove,
-            ),
+            _RemoveButton(key: ValueKey('member-remove-$id'), onTap: onRemove!),
         ],
       ),
     );
@@ -649,8 +662,11 @@ class _MemberRow extends StatelessWidget {
 /// A person who joined from their own tool (WorkBuddy, Trae …) through
 /// the room's Base URL.
 class _CallerRow extends StatelessWidget {
-  const _CallerRow({super.key, required this.caller});
+  const _CallerRow({super.key, required this.caller, this.onRemove});
   final RoomCaller caller;
+
+  /// The owner's remove button; null for everyone else.
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -665,29 +681,39 @@ class _CallerRow extends StatelessWidget {
         children: [
           PersonAvatar(name: caller.name, size: Sz.avatarSm),
           const SizedBox(width: Sp.x25),
-          Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+          Expanded(
+            child: Row(
               children: [
-                Text(
-                  caller.name,
-                  style: Ty.name.copyWith(color: Dk.t1Soft),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        caller.name,
+                        style: Ty.name.copyWith(color: Dk.t1Soft),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        sub,
+                        style: Ty.small.copyWith(fontSize: 11, color: Dk.t3),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
                 ),
-                Text(
-                  sub,
-                  style: Ty.small.copyWith(fontSize: 11, color: Dk.t3),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                const SizedBox(width: Sp.x15),
+                Tag('工具接入', color: Dk.blue, floor: Dk.blueFloor),
               ],
             ),
           ),
-          const SizedBox(width: Sp.x15),
-          Tag('工具接入', color: Dk.blue, floor: Dk.blueFloor),
-          const Spacer(),
+          if (onRemove != null)
+            _RemoveButton(
+              key: ValueKey('member-remove-${caller.keyId}'),
+              onTap: onRemove!,
+            ),
         ],
       ),
     );
@@ -697,6 +723,23 @@ class _CallerRow extends StatelessWidget {
 // ═══════════════════════════════════════════════════════════════
 //  Building blocks
 // ═══════════════════════════════════════════════════════════════
+
+/// The owner's 移除 button at the right edge of a member row.
+class _RemoveButton extends StatelessWidget {
+  const _RemoveButton({super.key, required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: Sp.x15),
+        child: DkIconButton(
+          glyph: Glyph.close,
+          label: '移除',
+          glyphSize: Sz.glyphXs,
+          onTap: onTap,
+        ),
+      );
+}
 
 class _SectionTitle extends StatelessWidget {
   const _SectionTitle(this.text, {this.trailing});

@@ -156,6 +156,12 @@ void main() {
     expect((await c.acceptInvite(' AB12 '))['id'], 'room_1');
     expect(await c.leaveRoom('room_1'), isTrue);
     expect(await c.removeRoomMember('room_1', 'hum_2'), isTrue);
+    s.routes['DELETE /v1/rooms/room_1/caller-keys/key_9'] = (
+      200,
+      {'removed': 'key_9'},
+    );
+    expect(await c.removeRoomCaller('room_1', 'key_9'), isTrue);
+    expect(await c.removeRoomCaller('room_1', 'key_404'), isFalse);
   });
 
   test('model name: seat view, fallback to the model list, rename', () async {

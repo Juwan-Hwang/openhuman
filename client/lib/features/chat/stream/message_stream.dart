@@ -200,7 +200,17 @@ class MessageStream extends StatefulWidget {
     this.waitingOnMe = false,
     this.onRetry,
     this.now,
+    this.room = false,
+    this.joinerNames = const {},
   });
+
+  /// A group: people who joined from their own tool are named by their
+  /// room key's display name, never 未命名联系人.
+  final bool room;
+
+  /// In a room: session tag → the display name of the person who joined
+  /// from their own tool with it.
+  final Map<String, String> joinerNames;
 
   /// Newest first, as the controller keeps them.
   final List<types.Message> messages;
@@ -316,6 +326,8 @@ class _MessageStreamState extends State<MessageStream> {
                       mentions: widget.mentions,
                       onRetry: widget.onRetry,
                       now: widget.now,
+                      room: widget.room,
+                      joinerNames: widget.joinerNames,
                     ),
                   ),
                 ],
@@ -348,9 +360,13 @@ class _Item extends StatefulWidget {
     required this.mentions,
     required this.onRetry,
     required this.now,
+    this.room = false,
+    this.joinerNames = const {},
   });
 
   final StreamItem item;
+  final bool room;
+  final Map<String, String> joinerNames;
   final bool mine;
 
   /// Theirs, newest, and waiting on me.
@@ -393,10 +409,12 @@ class _ItemState extends State<_Item> {
   Widget build(BuildContext context) {
     final g = StreamScope.of(context);
     final time = hm(beijing(it.at));
-    final caller = Caller.parse(
+    final parsed = Caller.parse(
       People.instance
           .nameFor(it.author.id, it.author.firstName ?? it.author.id),
     );
+    final caller =
+        widget.room ? parsed.inRoom(byTag: widget.joinerNames) : parsed;
     final hoverClock = !Touch.primary && _hover && !it.head;
 
     final Widget row = widget.mine

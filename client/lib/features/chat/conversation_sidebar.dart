@@ -1486,7 +1486,8 @@ class _ConversationTileState extends State<_ConversationTile> {
                     id: c.id,
                   ),
                   c.isGroup
-                      ? RoomAvatar(
+                      ? _RoomFace(
+                          id: c.id,
                           title: c.displayName,
                           size: touch ? 34 : 30,
                         )
@@ -1519,16 +1520,7 @@ class _ConversationTileState extends State<_ConversationTile> {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
-                                  if (c.isGroup && c.memberCount != null) ...[
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      '${c.memberCount}人',
-                                      style: Ty.small.copyWith(
-                                        fontSize: 11.5,
-                                        color: Dk.t3,
-                                      ),
-                                    ),
-                                  ],
+                                  if (c.isGroup) _RoomCount(id: c.id),
                                 ],
                               ),
                             ),
@@ -1810,6 +1802,43 @@ class _AppearanceButton extends ConsumerWidget {
             await ref.read(appearanceProvider.notifier).set(picked);
           }
         },
+      ),
+    );
+  }
+}
+
+/// A room's face in its row: the same faces as the header (members and
+/// people who joined from their own tool).
+class _RoomFace extends ConsumerWidget {
+  const _RoomFace({required this.id, required this.title, required this.size});
+  final String id;
+  final String title;
+  final double size;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => RoomAvatar(
+        title: title,
+        members: ref.watch(roomFaceNamesProvider(id)),
+        size: size,
+      );
+}
+
+/// A room's headcount in its row: the one count the header and the
+/// details pane show (members plus tool joiners), "3 人".
+class _RoomCount extends ConsumerWidget {
+  const _RoomCount({required this.id});
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final label = ref.watch(roomHeadcountProvider(id)).label;
+    if (label == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Text(
+        label,
+        key: ValueKey('room-count-$id'),
+        style: Ty.small.copyWith(fontSize: 11.5, color: Dk.t3),
       ),
     );
   }
