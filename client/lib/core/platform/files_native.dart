@@ -6,10 +6,15 @@ import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:fvp/fvp.dart' as fvp;
+import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
+
+import 'open_outcome.dart';
+
+export 'open_outcome.dart';
 
 bool get _desktop => Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
@@ -30,14 +35,34 @@ Future<String?> saveBytes(String name, Uint8List bytes, String mime) async {
 
 Future<File> _temp(String name, Uint8List bytes) async {
   final dir = await getTemporaryDirectory();
-  final f = File(p.join(dir.path, 'openhuman-$name'));
+  final f = File(p.join(dir.path, 'openhuman-${_plain(name)}'));
   await f.writeAsBytes(bytes);
   return f;
 }
 
+/// A name that is safe as one path segment.
+String _plain(String name) => name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+
 /// Write to a temp file and hand it to the system player or viewer.
-Future<bool> openBytes(String name, Uint8List bytes, String mime) async =>
-    launchUrl(Uri.file((await _temp(name, bytes)).path));
+///
+/// Phones cannot take a `file://` link (Android refuses to share one with
+/// another app), so there the file goes through open_filex, which shares
+/// it as a `content://` URI from its own FileProvider (Android) or a
+/// document controller (iOS). Desktops open the path as before.
+Future<OpenOutcome> openBytes(String name, Uint8List bytes, String mime) async {
+  final f = await _temp(name, bytes);
+  if (Platform.isAndroid || Platform.isIOS) {
+    final r = await OpenFilex.open(f.path, type: mime);
+    return switch (r.type) {
+      ResultType.done => OpenOutcome.opened,
+      ResultType.noAppToOpen => OpenOutcome.noApp,
+      _ => OpenOutcome.failed,
+    };
+  }
+  return await launchUrl(Uri.file(f.path))
+      ? OpenOutcome.opened
+      : OpenOutcome.noApp;
+}
 
 /// A player for bytes already in memory.
 Future<VideoPlayerController> videoFromBytes(

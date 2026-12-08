@@ -9,6 +9,9 @@ import 'package:file_selector/file_selector.dart';
 import 'package:http/http.dart' as http;
 
 import 'platform/files_platform.dart' as plat;
+import 'platform/open_outcome.dart';
+
+export 'platform/open_outcome.dart';
 
 import 'tasks.dart';
 
@@ -17,12 +20,13 @@ class FilesIo {
   static Future<List<OutgoingFile>> Function(List<String> extensions) pick =
       _pick;
   static Future<String?> Function(String name, Uint8List bytes) save = _save;
-  static Future<bool> Function(String name, Uint8List bytes) open = _open;
+  static Future<OpenOutcome> Function(String name, Uint8List bytes,
+      {String? mime}) open = _open;
 
   static Future<List<OutgoingFile>> _pick(List<String> extensions) async {
     final groups = extensions.isEmpty
         ? const <XTypeGroup>[]
-        : [XTypeGroup(label: '支持的文件', extensions: extensions)];
+        : [typeGroupFor(extensions)];
     final picked = await openFiles(acceptedTypeGroups: groups);
     final out = <OutgoingFile>[];
     for (final f in picked) {
@@ -40,8 +44,34 @@ class FilesIo {
   static Future<String?> _save(String name, Uint8List bytes) =>
       plat.saveBytes(name, bytes, mimeForName(name));
 
-  static Future<bool> _open(String name, Uint8List bytes) =>
-      plat.openBytes(name, bytes, mimeForName(name));
+  static Future<OpenOutcome> _open(String name, Uint8List bytes,
+          {String? mime}) =>
+      plat.openBytes(name, bytes, mime ?? mimeForName(name));
+}
+
+/// One picker filter for [extensions] that every platform accepts:
+/// extensions (desktop, web), mime types (Android) and UTIs (iOS, which
+/// refuses a group with extensions alone).
+XTypeGroup typeGroupFor(List<String> extensions) {
+  final mimes = <String>{};
+  final utis = <String>{};
+  for (final e in extensions) {
+    final m = mimeForName('x.$e');
+    if (m != 'application/octet-stream') mimes.add(m);
+    utis.add(switch (m.split('/').first) {
+      'image' => 'public.image',
+      'audio' => 'public.audio',
+      'video' => 'public.movie',
+      'text' => 'public.text',
+      _ => 'public.data',
+    });
+  }
+  return XTypeGroup(
+    label: '支持的文件',
+    extensions: extensions,
+    mimeTypes: mimes.toList(),
+    uniformTypeIdentifiers: utis.toList(),
+  );
 }
 
 /// The bytes behind an attachment URI.

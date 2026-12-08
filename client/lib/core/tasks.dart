@@ -436,6 +436,21 @@ String mimeForName(String name) {
         'txt': 'text/plain',
         'srt': 'application/x-subrip',
         'vtt': 'text/vtt',
+        // Documents, so a phone knows which app opens them.
+        'pdf': 'application/pdf',
+        'doc': 'application/msword',
+        'docx':
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xls': 'application/vnd.ms-excel',
+        'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'ppt': 'application/vnd.ms-powerpoint',
+        'pptx':
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'zip': 'application/zip',
+        'csv': 'text/csv',
+        'md': 'text/markdown',
+        'html': 'text/html',
+        'htm': 'text/html',
       }[ext] ??
       'application/octet-stream';
 }

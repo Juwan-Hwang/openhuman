@@ -93,6 +93,9 @@ class Composer extends StatefulWidget {
   State<Composer> createState() => _ComposerState();
 }
 
+/// Why the paperclip cannot add a file here.
+const String kTextOnlyChat = '此对话只能发送文字。对方请求图片、音频或视频时，才能在这里附加文件。';
+
 class _ComposerState extends State<Composer> {
   final _controller = TextEditingController();
   late final FocusNode _focus = FocusNode(onKeyEvent: _onKey);
@@ -169,15 +172,36 @@ class _ComposerState extends State<Composer> {
     widget.onEndTurn!();
   }
 
+  /// The picker is open: a second tap does not open another.
+  bool _picking = false;
+
   Future<void> _attach() async {
+    if (_picking) return;
+    _picking = true;
     try {
       final picked = await FilesIo.pick(widget.fileTypes ?? const []);
       if (!mounted || picked.isEmpty) return;
-      setState(() => _files.addAll(picked));
+      // The same file (name and size) twice in one message is a slip.
+      final have = {for (final f in _files) '${f.name}/${f.bytes.length}'};
+      final fresh = [
+        for (final f in picked)
+          if (have.add('${f.name}/${f.bytes.length}')) f,
+      ];
+      if (fresh.length < picked.length) toast(context, '已添加过这个文件');
+      setState(() => _files.addAll(fresh));
       _focus.requestFocus();
     } catch (_) {
-      if (mounted) toast(context, '无法打开文件');
+      if (mounted) toast(context, '无法打开文件选择器');
+    } finally {
+      _picking = false;
     }
+  }
+
+  /// The paperclip in a conversation that only takes words: say so,
+  /// instead of a button that does nothing.
+  void _cannotAttach() {
+    Haptic.warn();
+    toast(context, kTextOnlyChat);
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -300,7 +324,8 @@ class _ComposerState extends State<Composer> {
           key: const ValueKey('composer-attach'),
           glyph: Glyph.attach,
           label: _canAttach ? '添加文件' : '对方仅支持文字',
-          onTap: _canAttach ? _attach : null,
+          color: _canAttach ? null : Dk.t3,
+          onTap: _canAttach ? _attach : _cannotAttach,
         ),
         const SizedBox(width: Sp.x2),
         const Spacer(),

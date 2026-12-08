@@ -942,6 +942,7 @@ class OpenHumanClient {
     List<ReplyAttachment> attachments = const [],
     bool endTurn = true,
     String? invocationId,
+    void Function(int sent, int total)? onProgress,
   }) async {
     final r = await _request(
       'POST',
@@ -955,6 +956,7 @@ class OpenHumanClient {
           'attachments': [for (final a in attachments) a.toJson()],
       },
       timeout: const Duration(minutes: 5),
+      onProgress: onProgress,
     );
     final body = _decodeObject(r.$2);
     if (r.$1 >= 200 && r.$1 < 300) return AnswerResult.fromJson(body);
@@ -1061,6 +1063,7 @@ class OpenHumanClient {
     Uint8List bytes, {
     String purpose = 'user_data',
     String? mime,
+    void Function(int sent, int total)? onProgress,
   }) async {
     final boundary = 'oh${DateTime.now().microsecondsSinceEpoch}';
     final b = BytesBuilder()
@@ -1082,6 +1085,7 @@ class OpenHumanClient {
       body: b.takeBytes(),
       contentType: 'multipart/form-data; boundary=$boundary',
       timeout: const Duration(minutes: 5),
+      onProgress: onProgress,
     );
     final j = _decodeObject(r.$2);
     if (r.$1 >= 400) {
@@ -1197,6 +1201,7 @@ class OpenHumanClient {
     Uint8List? body,
     String? contentType,
     Duration timeout = _httpTimeout,
+    void Function(int sent, int total)? onProgress,
   }) async {
     final base = _baseUrl;
     final key = _apiKey;
@@ -1209,15 +1214,33 @@ class OpenHumanClient {
           .openUrl(method, Uri.parse('$base$path'))
           .timeout(timeout);
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+      Uint8List? payload;
       if (json != null) {
         request.headers.contentType = ContentType.json;
-        request.add(utf8.encode(jsonEncode(json)));
+        payload = utf8.encode(jsonEncode(json));
       } else if (body != null) {
         request.headers.set(
           HttpHeaders.contentTypeHeader,
           contentType ?? 'application/octet-stream',
         );
-        request.add(body);
+        payload = body;
+      }
+      if (payload != null) {
+        if (onProgress == null) {
+          request.add(payload);
+        } else {
+          // In slices, flushed one at a time, so the caller can show how
+          // far the upload got.
+          request.contentLength = payload.length;
+          const slice = 64 * 1024;
+          onProgress(0, payload.length);
+          for (var i = 0; i < payload.length; i += slice) {
+            final end = i + slice < payload.length ? i + slice : payload.length;
+            request.add(Uint8List.sublistView(payload, i, end));
+            await request.flush().timeout(timeout);
+            onProgress(end, payload.length);
+          }
+        }
       }
       final response = await request.close().timeout(timeout);
       final out = BytesBuilder(copy: false);

@@ -27,7 +27,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_chat_types/flutter_chat_types.dart' as types;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
@@ -56,6 +56,12 @@ final turnEndedProvider = StateProvider<Set<String>>((ref) => const {});
 
 /// Why my message did not go out when the room no longer has me.
 const String kNotAMember = '未发送：你已不在此群聊中';
+
+/// Metadata key: the server's echo of this answer of mine arrived (its id).
+const String kEcho = 'echo';
+
+/// A stored file's id as the server writes it into an answer's text.
+final RegExp _fileId = RegExp(r'file-[0-9a-zA-Z]{8,}');
 
 class ChatController extends StateNotifier<List<types.Message>> {
   ChatController(this._ref) : super(const []) {
@@ -253,9 +259,18 @@ class ChatController extends StateNotifier<List<types.Message>> {
       request: _requests.remove(data.messageId),
     );
     final bucket = _byConversation.putIfAbsent(data.conversationId, () => []);
-    if (bucket.any((m) => m.id == data.messageId)) return;
+    if (bucket.any(
+      (m) => m.id == data.messageId || m.metadata?[kEcho] == data.messageId,
+    )) {
+      return;
+    }
 
     final mine = data.senderId == _humanUser.id;
+    if (mine && _adoptEcho(bucket, data)) {
+      // My answer, already on screen: it stays as drawn, now confirmed.
+      _publish(data.conversationId);
+      return;
+    }
     if (mine) {
       // The server echoes my own replies back: drop the local copy.
       bucket.removeWhere(
@@ -291,6 +306,47 @@ class ChatController extends StateNotifier<List<types.Message>> {
       return;
     }
     _publish(data.conversationId);
+  }
+
+  /// The server's copy of an answer I sent (its files come back as file
+  /// ids or links): mark the bubbles already showing it as delivered
+  /// instead of drawing it a second time. Returns whether it was one.
+  bool _adoptEcho(List<types.Message> bucket, oh.MessageReceivedData data) {
+    final words = data.text
+        .replaceAll(_fileId, '')
+        .replaceAll('[图片]', '')
+        .trim();
+    final hasFiles = data.images.isNotEmpty || _fileId.hasMatch(data.text);
+    final seen = <String>{};
+    // Oldest first: echoes come back in the order the answers went.
+    for (final m in bucket.reversed) {
+      final g = m.metadata?[kAnswerGroup];
+      if (g is! String || m.metadata?[kEcho] != null || !seen.add(g)) {
+        continue;
+      }
+      final parts = [
+        for (final x in bucket)
+          if (x.metadata?[kAnswerGroup] == g) x,
+      ];
+      final text = parts
+          .whereType<types.TextMessage>()
+          .map((t) => t.text.trim())
+          .join();
+      final files = parts.length - parts.whereType<types.TextMessage>().length;
+      if (text != words || (files > 0) != hasFiles) continue;
+      for (var i = 0; i < bucket.length; i++) {
+        if (bucket[i].metadata?[kAnswerGroup] != g) continue;
+        bucket[i] = bucket[i].copyWith(
+          status: types.Status.delivered,
+          metadata: {...?bucket[i].metadata, kEcho: data.messageId}
+            ..remove(kFailure)
+            ..remove(kProgress),
+        );
+      }
+      _answers.remove(g);
+      return true;
+    }
+    return false;
   }
 
   /// `reply.delivered`: my newest "已发出" reply here reached them — or,
@@ -412,6 +468,11 @@ class ChatController extends StateNotifier<List<types.Message>> {
     if (conversationId == null) return;
     final bucket = _byConversation[conversationId];
     final m = bucket?.where((m) => m.id == messageId).firstOrNull;
+    final group = m?.metadata?[kAnswerGroup];
+    if (group is String) {
+      _retryAnswer(group);
+      return;
+    }
     if (m is! types.TextMessage) return;
     _replace(
       conversationId,
@@ -508,11 +569,20 @@ class ChatController extends StateNotifier<List<types.Message>> {
     };
   }
 
+  /// Answers on their way or that failed, by answer group, so a failed
+  /// one can be sent again as it was.
+  final Map<String, _AnswerJob> _answers = {};
+
+  /// Tasks with an answer in flight: a second send waits for the first.
+  final Set<String> _answering = {};
+
   /// Answer the task carried by [taskMessageId]: [text] and [files], or
   /// a decline (text only, which the task contract reads as a refusal).
   ///
   /// The answer is checked here first (see `checkAnswer`), then by the
-  /// server; either refusal keeps the task open with the reason.
+  /// server; a refusal keeps the task open with the reason. It shows in
+  /// the timeline the moment it is sent (files as 上传中…); a send that
+  /// fails stays there as 发送失败 with a retry.
   Future<TaskOutcome> answerTask({
     required String taskMessageId,
     required ApiTask task,
@@ -524,6 +594,10 @@ class ChatController extends StateNotifier<List<types.Message>> {
     if (conversationId == null) {
       return const TaskOutcome(TaskState.failed, note: '未选择对话');
     }
+    // The same answer is already on its way: do not send it twice.
+    if (_answering.contains(taskMessageId)) {
+      return const TaskOutcome(TaskState.sending, note: '正在发送，请稍候');
+    }
     if (!decline) {
       final check = checkAnswer(task, text, [for (final f in files) f.draft]);
       if (!check.ok) {
@@ -531,11 +605,16 @@ class ChatController extends StateNotifier<List<types.Message>> {
       }
     }
     final body = decline && text.trim().isEmpty ? '无法完成此请求。' : text.trim();
-    _setOutcome(taskMessageId, const TaskOutcome(TaskState.sending));
 
     // Show my answer at once, the way it will read to them.
     final stamp = DateTime.now().microsecondsSinceEpoch;
+    final group = 'answer_$stamp';
     final bucket = _byConversation.putIfAbsent(conversationId, () => []);
+    // An earlier try at this answer that failed gives way to this one.
+    for (final j in _answers.values.where((j) => j.taskMessageId == taskMessageId).toList()) {
+      bucket.removeWhere((m) => j.ids.contains(m.id));
+      _answers.remove(j.group);
+    }
     final ids = <String>[];
     final now = DateTime.now().millisecondsSinceEpoch;
     for (var i = 0; i < files.length; i++) {
@@ -544,7 +623,7 @@ class ChatController extends StateNotifier<List<types.Message>> {
       final uri = 'data:$mime;base64,${base64Encode(f.bytes)}';
       final id = 'outgoing_${stamp}_f$i';
       ids.add(id);
-      final meta = {kAnswerOf: taskMessageId};
+      final meta = {kAnswerOf: taskMessageId, kAnswerGroup: group};
       bucket.insert(
         0,
         mediaOf(mime: mime, name: f.name) == AnswerMedia.image
@@ -574,40 +653,68 @@ class ChatController extends StateNotifier<List<types.Message>> {
     if (body.isNotEmpty) {
       final id = 'outgoing_${stamp}_t';
       ids.add(id);
+      final m = buildOutgoingTextMessage(
+        text: body,
+        humanUser: _humanUser,
+        messageId: id,
+        answerOf: taskMessageId,
+      );
       bucket.insert(
         0,
-        buildOutgoingTextMessage(
-          text: body,
-          humanUser: _humanUser,
-          messageId: id,
-          answerOf: taskMessageId,
-        ),
+        m.copyWith(metadata: {...?m.metadata, kAnswerGroup: group}),
       );
     }
+    final job = _AnswerJob(
+      group: group,
+      conversationId: conversationId,
+      taskMessageId: taskMessageId,
+      body: body,
+      files: files,
+      decline: decline,
+      ids: ids,
+    );
+    _answers[group] = job;
     _publish(conversationId);
+    return _sendAnswer(job);
+  }
+
+  Future<TaskOutcome> _sendAnswer(_AnswerJob job) async {
+    final conversationId = job.conversationId;
+    final ids = job.ids;
+    _answering.add(job.taskMessageId);
+    _setOutcome(job.taskMessageId, const TaskOutcome(TaskState.sending));
 
     void mark(types.Status s, [String? why]) {
       for (final id in ids) {
         _replace(
           conversationId,
           id,
-          (m) => m.copyWith(
-            status: s,
-            metadata: {
-              ...?m.metadata,
-              if (why != null) kFailure: why,
-            },
-          ),
+          (m) {
+            // Echoed back already: the server has it, whatever the
+            // request itself said afterwards.
+            if (m.metadata?[kEcho] != null) return m;
+            final meta = {...?m.metadata}..remove(kProgress);
+            if (why != null) {
+              meta[kFailure] = why;
+            } else {
+              meta.remove(kFailure);
+            }
+            return m.copyWith(status: s, metadata: meta);
+          },
         );
       }
     }
 
+    // Let the bubbles paint before the files are encoded and sent.
+    await _nextFrame();
+
+    var shown = -1;
     try {
       final r = await _ref.read(openHumanClientProvider).answer(
             conversationId,
-            text: body,
+            text: job.body,
             attachments: [
-              for (final f in files)
+              for (final f in job.files)
                 oh.ReplyAttachment(
                   name: f.name,
                   bytes: f.bytes,
@@ -615,11 +722,32 @@ class ChatController extends StateNotifier<List<types.Message>> {
                 ),
             ],
             invocationId: _invocations.remove(conversationId),
+            onProgress: job.files.isEmpty
+                ? null
+                : (sent, total) {
+                    if (total <= 0) return;
+                    final pct = (sent * 100 / total).floor();
+                    if (pct == shown) return;
+                    shown = pct;
+                    for (final id in ids) {
+                      _replace(
+                        conversationId,
+                        id,
+                        (m) => m.status == types.Status.sending
+                            ? m.copyWith(
+                                metadata: {...?m.metadata, kProgress: pct / 100},
+                              )
+                            : m,
+                      );
+                    }
+                  },
           );
       final TaskOutcome out;
       if (!r.ok) {
-        // Refused: take my answer back out, keep the task open.
-        bucket.removeWhere((m) => ids.contains(m.id));
+        // Refused: take my answer back out, keep the task open with the
+        // server's reason (sending the same again would be refused again).
+        _byConversation[conversationId]?.removeWhere((m) => ids.contains(m.id));
+        _answers.remove(job.group);
         _publish(conversationId);
         out = TaskOutcome(
           TaskState.open,
@@ -628,27 +756,66 @@ class ChatController extends StateNotifier<List<types.Message>> {
               : (r.errorMessage ?? '未发送'),
         );
       } else if (r.abandoned) {
+        _answers.remove(job.group);
         mark(types.Status.error, '对方已离开，未送达');
         out = const TaskOutcome(
           TaskState.expired,
           note: '对方已离开，回复未送达。',
         );
       } else {
+        _answers.remove(job.group);
         mark(types.Status.delivered);
-        out = TaskOutcome(decline ? TaskState.declined : TaskState.answered);
+        out = TaskOutcome(
+            job.decline ? TaskState.declined : TaskState.answered);
         _ref
             .read(conversationListProvider.notifier)
-            .markAnswered(conversationId, body.isEmpty ? '[文件]' : body);
+            .markAnswered(conversationId, job.body.isEmpty ? '[文件]' : job.body);
       }
-      _setOutcome(taskMessageId, out);
+      _setOutcome(job.taskMessageId, out);
       return out;
     } catch (e) {
       debugPrint('[Chat] task answer failed: $e');
-      bucket.removeWhere((m) => ids.contains(m.id));
-      _publish(conversationId);
+      // It did not go out: it stays where it was, marked, with a retry.
+      mark(types.Status.error, '发送失败：${_short(e)}');
+      _ref.read(conversationListProvider.notifier).markFailed(conversationId);
       final out = TaskOutcome(TaskState.open, note: '未发送：${_short(e)}');
-      _setOutcome(taskMessageId, out);
+      _setOutcome(job.taskMessageId, out);
       return out;
+    } finally {
+      _answering.remove(job.taskMessageId);
+    }
+  }
+
+  /// Send a failed answer again, as it was.
+  bool _retryAnswer(String group) {
+    final job = _answers[group];
+    if (job == null || _answering.contains(job.taskMessageId)) return false;
+    for (final id in job.ids) {
+      _replace(
+        job.conversationId,
+        id,
+        (m) => m.copyWith(
+          status: types.Status.sending,
+          metadata: {...?m.metadata}..remove(kFailure),
+        ),
+      );
+    }
+    unawaited(_sendAnswer(job));
+    return true;
+  }
+
+  /// Waits for the frame that shows what was just published (bounded, so
+  /// it never stalls where no frames are drawn).
+  Future<void> _nextFrame() async {
+    try {
+      final binding = WidgetsBinding.instance;
+      binding.scheduleFrame();
+      await Future.any([
+        binding.endOfFrame,
+        Future<void>.delayed(const Duration(milliseconds: 100)),
+      ]);
+    } catch (_) {
+      // No binding (plain unit tests): nothing to wait for.
     }
   }
 
@@ -671,6 +838,28 @@ class ChatController extends StateNotifier<List<types.Message>> {
     _activeConvSub?.close();
     super.dispose();
   }
+}
+
+/// One answer I sent: what it held, so a failed one goes again as it was.
+class _AnswerJob {
+  _AnswerJob({
+    required this.group,
+    required this.conversationId,
+    required this.taskMessageId,
+    required this.body,
+    required this.files,
+    required this.decline,
+    required this.ids,
+  });
+  final String group;
+  final String conversationId;
+  final String taskMessageId;
+  final String body;
+  final List<OutgoingFile> files;
+  final bool decline;
+
+  /// The timeline entries showing it.
+  final List<String> ids;
 }
 
 final chatControllerProvider =

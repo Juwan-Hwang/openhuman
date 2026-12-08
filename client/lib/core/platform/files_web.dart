@@ -8,6 +8,10 @@ import 'dart:typed_data';
 import 'package:video_player/video_player.dart';
 import 'package:web/web.dart' as web;
 
+import 'open_outcome.dart';
+
+export 'open_outcome.dart';
+
 String _blobUrl(Uint8List bytes, String mime) {
   final blob = web.Blob(
     [bytes.toJS].toJS,
@@ -33,9 +37,11 @@ Future<String?> saveBytes(String name, Uint8List bytes, String mime) async {
 }
 
 /// Opens the file in a new tab; the browser shows what it can.
-Future<bool> openBytes(String name, Uint8List bytes, String mime) async {
+Future<OpenOutcome> openBytes(String name, Uint8List bytes, String mime) async {
   final url = _blobUrl(bytes, mime);
-  return web.window.open(url, '_blank') != null;
+  return web.window.open(url, '_blank') != null
+      ? OpenOutcome.opened
+      : OpenOutcome.failed;
 }
 
 /// A player for bytes already in memory.

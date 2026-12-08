@@ -149,6 +149,28 @@ void main() {
     expect(body, contains('Content-Type: audio/wav'));
   });
 
+  test('upload reports progress up to the whole body', () async {
+    s.routes['POST /v1/files'] = (
+      200,
+      {'id': 'file-3', 'filename': 'big.bin', 'bytes': 200000},
+    );
+    final seen = <int>[];
+    var total = 0;
+    final f = await c.uploadFile(
+      'big.bin',
+      Uint8List(200000),
+      onProgress: (sent, all) {
+        seen.add(sent);
+        total = all;
+      },
+    );
+    expect(f.id, 'file-3');
+    expect(seen.first, 0);
+    expect(seen.last, total);
+    expect(seen.length, greaterThan(2));
+    expect(s.seen.single.$4.length, total);
+  });
+
   test('invites, leaving and removing members', () async {
     s.routes['POST /v1/invites/AB12/accept'] = (201, {'id': 'room_1'});
     s.routes['POST /v1/rooms/room_1/leave'] = (200, {'ok': true});

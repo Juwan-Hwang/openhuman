@@ -19,9 +19,9 @@ void main() {
     String? opened;
     final oldOpen = FilesIo.open;
     final oldCtl = videoControllerFor;
-    FilesIo.open = (name, Uint8List bytes) async {
+    FilesIo.open = (name, Uint8List bytes, {String? mime}) async {
       opened = name;
-      return true;
+      return OpenOutcome.opened;
     };
     videoControllerFor = (name, uri) async => null;
     addTearDown(() {

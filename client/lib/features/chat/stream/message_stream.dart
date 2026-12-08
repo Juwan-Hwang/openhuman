@@ -117,6 +117,22 @@ class StreamItem {
     return all.first.status;
   }
 
+  /// How much of my files went out while they upload, 0..1.
+  double? get progress {
+    for (final m in files) {
+      final p = m.metadata?[kProgress];
+      if (p is num) return p.toDouble();
+    }
+    return null;
+  }
+
+  /// A failed send that can go again: a plain message, or an answer whose
+  /// parts (files and words) go again together.
+  bool get retryable {
+    if (lead.metadata?[kAnswerGroup] != null) return true;
+    return text != null && files.isEmpty;
+  }
+
   /// Why it did not go out.
   String? get failure {
     for (final m in [if (text != null) text!, ...files]) {
@@ -558,11 +574,10 @@ class _ItemState extends State<_Item> {
                   status: status,
                   time: time,
                   failure: it.failure,
-                  onRetry: failed &&
-                          it.text != null &&
-                          it.files.isEmpty &&
-                          widget.onRetry != null
-                      ? () => widget.onRetry!(it.text!.id)
+                  uploading: it.files.isNotEmpty,
+                  progress: it.progress,
+                  onRetry: failed && widget.onRetry != null && it.retryable
+                      ? () => widget.onRetry!(it.lead.id)
                       : null,
                 ),
             ],
@@ -836,11 +851,17 @@ class _DeliveryLine extends StatelessWidget {
     required this.time,
     required this.failure,
     required this.onRetry,
+    this.uploading = false,
+    this.progress,
   });
   final types.Status? status;
   final String time;
   final String? failure;
   final VoidCallback? onRetry;
+
+  /// Files are going up: 上传中… with a spinner instead of 正在发送….
+  final bool uploading;
+  final double? progress;
 
   @override
   Widget build(BuildContext context) {
@@ -853,7 +874,7 @@ class _DeliveryLine extends StatelessWidget {
           const SizedBox(width: Sp.x15),
           Flexible(
             child: Text(
-              failure ?? '未发送',
+              failure ?? (uploading ? '发送失败' : '未发送'),
               style: Ty.small.copyWith(fontSize: 12, color: Dk.dangerInk),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -870,6 +891,28 @@ class _DeliveryLine extends StatelessWidget {
               onTap: onRetry,
             ),
           ],
+        ],
+      );
+    } else if (uploading && status == types.Status.sending) {
+      final pct = ((progress ?? 0) * 100).floor();
+      line = Row(
+        key: const ValueKey('message-uploading'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 10,
+            height: 10,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.5,
+              value: pct > 0 && pct < 100 ? progress : null,
+              color: Dk.t3,
+            ),
+          ),
+          const SizedBox(width: Sp.x1),
+          Text(
+            pct > 0 && pct < 100 ? '上传中… $pct%' : '上传中…',
+            style: Ty.small.copyWith(fontSize: 11, color: Dk.t3),
+          ),
         ],
       );
     } else {

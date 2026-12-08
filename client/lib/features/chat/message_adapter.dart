@@ -33,6 +33,13 @@ const kFailure = 'failure';
 /// Metadata key marking a message of mine as the answer to a task.
 const kAnswerOf = 'answerOf';
 
+/// Metadata key tying the parts of one answer I sent (its files and its
+/// words) together, so a failed answer is retried as a whole.
+const kAnswerGroup = 'answerGroup';
+
+/// Metadata key for how much of my files went out, 0..1, while they upload.
+const kProgress = 'progress';
+
 /// Metadata key of a group tool call I am filling in (a local card in the
 /// timeline): `room`, `tool` (its declaration), `target`, `caller`, and
 /// `invocation` once it was sent.

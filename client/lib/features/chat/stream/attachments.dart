@@ -260,8 +260,21 @@ Future<void> openAttachment(
     toast(context, '文件不可用');
     return;
   }
-  final ok = await FilesIo.open(_safeName(name, uri), bytes);
-  if (!ok && context.mounted) toast(context, '没有可打开此文件的应用');
+  final safe = _safeName(name, uri);
+  OpenOutcome out;
+  try {
+    out = await FilesIo.open(safe, bytes, mime: decodeDataUrl(uri)?.$1);
+  } catch (_) {
+    out = OpenOutcome.failed;
+  }
+  if (out == OpenOutcome.opened || !context.mounted) return;
+  // Nothing opened it here: keep it one tap away instead.
+  toast(
+    context,
+    out == OpenOutcome.noApp ? '没有能打开这种文件的应用' : '无法打开此文件',
+    action: '保存',
+    onAction: () => saveAttachment(context, name, uri),
+  );
 }
 
 String _safeName(String name, String uri) {
