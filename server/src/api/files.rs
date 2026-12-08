@@ -314,10 +314,200 @@ pub async fn upload(
 }
 
 async fn owned(app: &AppState, principal: &AuthPrincipal, id: &str) -> Option<StoredFile> {
-    app.file
-        .get_file(id)
-        .await
-        .filter(|f| f.owner == principal.agent.id)
+    let f = app.file.get_file(id).await?;
+    if can_read(app, id, &f, &principal.human.id, &principal.agent.id).await {
+        Some(f)
+    } else {
+        None
+    }
+}
+
+/// Whether this key (its human and agent) may read the file: it owns it,
+/// or the file was posted into a conversation it can see — a room it is a
+/// current member of, or a 1:1 it takes part in (the tool side of a 1:1
+/// reply reads the file with its own key).
+pub async fn can_read(
+    app: &AppState,
+    id: &str,
+    f: &StoredFile,
+    human_id: &str,
+    agent_id: &str,
+) -> bool {
+    if f.owner == agent_id {
+        return true;
+    }
+    for cid in app.file.file_shares(id).await {
+        let Some(c) = app.conversation.get(&cid).await else {
+            continue;
+        };
+        let ok = if c.conversation_type == crate::model::conversation::ConversationType::Group {
+            app.room.room_member_role(&cid, human_id).await.is_some()
+        } else {
+            c.participants.iter().any(|p| {
+                p.participant.participant_id == agent_id
+                    || p.participant.participant_id == human_id
+            })
+        };
+        if ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// `GET /rooms/:room_id/v1/files/:file_id/content`: a file posted into
+/// this room, for the room's tool joiners (their room-bound key works only
+/// under the room's own base URL; the auth layer already checked the key
+/// is bound to THIS room).
+pub async fn room_content(
+    State(app): State<AppState>,
+    Path((room_id, id)): Path<(String, String)>,
+) -> Response {
+    let room_alive = matches!(
+        app.conversation.get(&room_id).await,
+        Some(c) if c.conversation_type == crate::model::conversation::ConversationType::Group
+    );
+    if !room_alive || !app.file.file_shares(&id).await.contains(&room_id) {
+        return not_found(&id);
+    }
+    match get(&app, &id).await {
+        Some(f) => content_response(&f),
+        None => not_found(&id),
+    }
+}
+
+fn content_response(f: &StoredFile) -> Response {
+    let name: String = f
+        .filename
+        .chars()
+        .map(|c| if c == '"' || c.is_control() { '_' } else { c })
+        .collect();
+    let ascii: String = name
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { '_' })
+        .collect();
+    let disposition = format!(
+        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+        ascii,
+        url::form_urlencoded::byte_serialize(name.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20")
+    );
+    (
+        [
+            (header::CONTENT_TYPE, f.mime.clone()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        f.bytes.clone(),
+    )
+        .into_response()
+}
+
+// ── Files posted into a conversation (room messages, 1:1 replies) ──
+
+/// `816.2 KB` style size for the readable file line.
+pub fn human_size(n: usize) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut v = n as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{} B", n)
+    } else {
+        format!("{:.1} {}", v, UNITS[u])
+    }
+}
+
+fn seen_base() -> &'static std::sync::RwLock<Option<String>> {
+    static B: std::sync::OnceLock<std::sync::RwLock<Option<String>>> = std::sync::OnceLock::new();
+    B.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+/// Remember how clients reach this server (from a request's headers), for
+/// file links built where no request is at hand (a WebSocket reply).
+pub fn remember_base(headers: &axum::http::HeaderMap) {
+    if headers.get(header::HOST).is_none() {
+        return;
+    }
+    let b = crate::api::task::base_url(headers);
+    if let Ok(mut g) = seen_base().write() {
+        *g = Some(b);
+    }
+}
+
+/// The absolute base for file links: `SERVER_PUBLIC_URL` /
+/// `OPENHUMAN_PUBLIC_URL` when configured, else the address the last
+/// client request came in on, else "" (links stay relative).
+pub fn link_base() -> String {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    if let Some(u) = env("SERVER_PUBLIC_URL").or_else(|| env("OPENHUMAN_PUBLIC_URL")) {
+        return u.trim().trim_end_matches('/').to_string();
+    }
+    seen_base().read().ok().and_then(|g| g.clone()).unwrap_or_default()
+}
+
+/// Validate and share the files a sender attaches to a message in
+/// `conversation_id`, returning one descriptor per file:
+///
+/// ```json
+/// {"file_id","filename","mime_type","size_bytes",
+///  "download_path": "/v1/files/<id>/content",
+///  "caller_download_url": "<base>/rooms/<room>/v1/files/<id>/content" | "<base>/v1/files/<id>/content"}
+/// ```
+///
+/// The sender must be able to read each file (its own upload, or one
+/// already posted somewhere they can see). Err carries a readable reason.
+pub async fn attach_to_conversation(
+    app: &AppState,
+    conversation_id: &str,
+    is_room: bool,
+    file_ids: &[String],
+    human_id: &str,
+    agent_id: &str,
+) -> Result<Vec<Value>, String> {
+    if file_ids.len() > 10 {
+        return Err("At most 10 files per message.".to_string());
+    }
+    let base = link_base();
+    let mut out = Vec::with_capacity(file_ids.len());
+    for raw in file_ids {
+        let id = raw.trim();
+        let Some(f) = get(app, id).await else {
+            return Err(format!("No such file: {id}"));
+        };
+        if !can_read(app, id, &f, human_id, agent_id).await {
+            return Err(format!("No such file: {id}"));
+        }
+        app.file.share_file(id, conversation_id).await;
+        let caller_path = if is_room {
+            format!("/rooms/{}/v1/files/{}/content", conversation_id, id)
+        } else {
+            format!("/v1/files/{}/content", id)
+        };
+        out.push(json!({
+            "file_id": id,
+            "filename": f.filename,
+            "mime_type": f.mime,
+            "size_bytes": f.bytes.len(),
+            "download_path": format!("/v1/files/{}/content", id),
+            "caller_download_url": format!("{}{}", base, caller_path),
+        }));
+    }
+    Ok(out)
+}
+
+/// The line the tool side reads for one attached file:
+/// `[文件] 名称 (大小) 下载: <url>`.
+pub fn attachment_line(a: &Value) -> String {
+    format!(
+        "[文件] {} ({}) 下载: {}",
+        a["filename"].as_str().unwrap_or("file"),
+        human_size(a["size_bytes"].as_u64().unwrap_or(0) as usize),
+        a["caller_download_url"].as_str().unwrap_or(""),
+    )
 }
 
 pub async fn get_meta(
@@ -337,7 +527,11 @@ pub async fn content(
     Path(id): Path<String>,
 ) -> Response {
     match owned(&app, &principal, &id).await {
-        Some(f) => ([(header::CONTENT_TYPE, f.mime.clone())], f.bytes).into_response(),
+        Some(f) if f.owner == principal.agent.id => {
+            ([(header::CONTENT_TYPE, f.mime.clone())], f.bytes).into_response()
+        }
+        // Someone else's file, shared into a conversation: offer its name.
+        Some(f) => content_response(&f),
         None => not_found(&id),
     }
 }

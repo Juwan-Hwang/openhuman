@@ -771,6 +771,10 @@ pub async fn append_and_broadcast(
         tagged_display_name(stored.sender.display_name.as_deref(), &stored.metadata).as_deref(),
         text,
     );
+    let mut event = event;
+    if let (Some(a), Some(obj)) = (stored.metadata.get("attachments"), event.data.as_object_mut()) {
+        obj.insert("attachments".to_string(), a.clone());
+    }
     broadcast_event(app, room_id, &event).await;
     Some(stored)
 }

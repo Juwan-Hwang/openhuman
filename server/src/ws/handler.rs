@@ -151,6 +151,9 @@ async fn handle_connection(socket: WebSocket, app: AppState, headers: HeaderMap,
         .register(&human_id, &device_id, push_tx.clone())
         .await;
 
+    // How clients reach us, for absolute file links in replies.
+    crate::api::files::remember_base(&headers);
+
     // 7. Send `session.connected` event immediately.
     let connected_event = protocol::session_connected_with_avatar(&human_id, &display_name, avatar_url.as_deref());
     let _ = push_tx.send(protocol::event_to_json(&connected_event));
@@ -409,6 +412,7 @@ pub(crate) async fn handle_client_message(
             conversation_id,
             text,
             invocation_id,
+            file_ids,
         } => {
             handle_reply_send(
                 app,
@@ -416,6 +420,8 @@ pub(crate) async fn handle_client_message(
                 &text,
                 invocation_id.as_deref(),
                 human_id,
+                agent_id,
+                &file_ids,
             )
             .await;
         }
@@ -527,7 +533,52 @@ async fn handle_reply_send(
     text: &str,
     invocation_id: Option<&str>,
     human_id: &str,
+    agent_id: &str,
+    file_ids: &[String],
 ) {
+    // 0a. Attached files (any 1:1 reply or room message, any time): they
+    //     must be readable by the sender, and become readable by whoever
+    //     sees this conversation. A room carries them as structured
+    //     `attachments`; a 1:1 reply carries them as readable lines the
+    //     tool side can act on.
+    let is_room = crate::rooms::is_room(app, conversation_id).await;
+    let mut attachments: Vec<serde_json::Value> = Vec::new();
+    let mut text_owned = text.to_string();
+    if !file_ids.is_empty() {
+        if is_room && crate::rooms::role_of(app, conversation_id, human_id).await.is_none() {
+            // Fall through: the room branch below answers not_a_member.
+        } else {
+            match crate::api::files::attach_to_conversation(
+                app,
+                conversation_id,
+                is_room,
+                file_ids,
+                human_id,
+                agent_id,
+            )
+            .await
+            {
+                Ok(a) => attachments = a,
+                Err(m) => {
+                    let event = protocol::error_event(conversation_id, "bad_attachment", &m);
+                    app.connections
+                        .send_to_human(human_id, &protocol::event_to_json(&event))
+                        .await;
+                    return;
+                }
+            }
+        }
+        if !is_room {
+            for a in &attachments {
+                if !text_owned.is_empty() {
+                    text_owned.push('\n');
+                }
+                text_owned.push_str(&crate::api::files::attachment_line(a));
+            }
+        }
+    }
+    let text = text_owned.as_str();
+
     // 0. Complete a pending async invocation, if this reply targets one.
     let mut async_completed = false;
     if let Some(inv_id) = invocation_id {
@@ -556,7 +607,7 @@ async fn handle_reply_send(
     // enters the log through the single ingest point with the REAL sender
     // (never the hardcoded "You"), and the hub + fanout deliver it —
     // nothing here is parked, staged, or pushed down the 1:1 reply channel.
-    if crate::rooms::is_room(app, conversation_id).await {
+    if is_room {
         if crate::rooms::role_of(app, conversation_id, human_id)
             .await
             .is_none()
@@ -577,14 +628,15 @@ async fn handle_reply_send(
             .map(|h| h.display_name)
             .unwrap_or_else(|| human_id.to_string());
         let sender = ParticipantRef::human_named(human_id, &display);
-        let stored = crate::rooms::append_and_broadcast(
-            app,
-            conversation_id,
-            sender,
-            text,
-            std::collections::HashMap::new(),
-        )
-        .await;
+        let mut meta = std::collections::HashMap::new();
+        if !attachments.is_empty() {
+            meta.insert(
+                "attachments".to_string(),
+                serde_json::Value::Array(attachments.clone()),
+            );
+        }
+        let stored =
+            crate::rooms::append_and_broadcast(app, conversation_id, sender, text, meta).await;
         if stored.is_some() {
             // The idle-release clock counts from member speech.
             let meta = app
@@ -653,7 +705,14 @@ async fn handle_reply_send(
                 sender: ParticipantRef::human_named(human_id, "You"),
                 content: ContentBlock::text(text),
                 attachments: Vec::new(),
-                metadata: std::collections::HashMap::new(),
+                metadata: if attachments.is_empty() {
+                    std::collections::HashMap::new()
+                } else {
+                    std::collections::HashMap::from([(
+                        "attachments".to_string(),
+                        serde_json::Value::Array(attachments.clone()),
+                    )])
+                },
                 status: MessageStatus::Sent,
                 visibility: crate::model::message::MessageVisibility::HumanVisible,
                 created_at: Utc::now(),

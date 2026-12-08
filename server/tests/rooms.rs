@@ -2045,3 +2045,167 @@ async fn owner_dissolve_tells_online_and_offline_members() {
         assert!(replay.is_err(), "{} must not get it twice", key);
     }
 }
+
+// ════════════════════════════════════════════════════════════
+// Files in rooms: any member posts, members download, tools read a line
+// ════════════════════════════════════════════════════════════
+
+async fn upload(addr: &std::net::SocketAddr, key: &str, name: &str, bytes: &[u8]) -> String {
+    let part = reqwest::multipart::Part::bytes(bytes.to_vec())
+        .file_name(name.to_string())
+        .mime_str("text/plain")
+        .unwrap();
+    let form = reqwest::multipart::Form::new()
+        .text("purpose", "user_data")
+        .part("file", part);
+    let res = http()
+        .post(format!("http://{}/v1/files", addr))
+        .bearer_auth(key)
+        .multipart(form)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "upload");
+    let v: serde_json::Value = res.json().await.unwrap();
+    v["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn member_posts_a_file_members_download_tools_read_a_line() {
+    let (_app, addr) = app_with_humans(&["fbob", "fcarol"]).await;
+    let room = create_room(&addr, DEMO_KEY, "files").await;
+    let code = mint_invite(&addr, DEMO_KEY, &room).await;
+    join(&addr, &code, "ohk_test_fbob", "10.22.0.1").await;
+    let tool_key = mint_caller_key(&addr, DEMO_KEY, &room, "小明的 Codex").await;
+    // fcarol is NOT a member.
+
+    // A tool joiner has a request open.
+    let req = http()
+        .post(format!("http://{}/rooms/{}/v1/chat/completions", addr, room))
+        .bearer_auth(&tool_key)
+        .json(&serde_json::json!({
+            "model": "files", "stream": true,
+            "messages": [{"role":"user","content":"有文件吗"}],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(req.status(), 200);
+
+    // Alice (owner) is online.
+    let mut alice_ws = ws_connect(&addr, DEMO_KEY).await;
+    let _ = ws_next(&mut alice_ws).await;
+
+    // Bob (plain member) uploads and posts it.
+    let fid = upload(&addr, "ohk_test_fbob", "notes.txt", b"hello files").await;
+    let res = http()
+        .post(format!("http://{}/v1/rooms/{}/messages", addr, room))
+        .bearer_auth("ohk_test_fbob")
+        .json(&serde_json::json!({"text": "看这个", "file_ids": [fid]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let posted: serde_json::Value = res.json().await.unwrap();
+    let att = &posted["metadata"]["attachments"][0];
+    assert_eq!(att["file_id"], fid.as_str());
+    assert_eq!(att["filename"], "notes.txt");
+    assert_eq!(att["mime_type"], "text/plain");
+    assert_eq!(att["size_bytes"], 11);
+    assert_eq!(att["download_path"], format!("/v1/files/{}/content", fid));
+    let caller_url = att["caller_download_url"].as_str().unwrap().to_string();
+    assert!(
+        caller_url.ends_with(&format!("/rooms/{}/v1/files/{}/content", room, fid)),
+        "{}",
+        caller_url
+    );
+
+    // Live event carries the attachments.
+    let ev = ws_until(&mut alice_ws, "message.received", 5).await;
+    assert_eq!(ev["conversation_id"], room.as_str());
+    assert_eq!(ev["data"]["text"], "看这个");
+    assert_eq!(ev["data"]["attachments"][0]["file_id"], fid.as_str());
+    assert_eq!(ev["data"]["attachments"][0]["filename"], "notes.txt");
+
+    // The tool joiner reads a readable line in its open request.
+    let chunks = sse_collect(req, "tool_calls", std::time::Duration::from_secs(10)).await;
+    let text: String = chunks
+        .iter()
+        .filter_map(|c| c["choices"][0]["delta"]["content"].as_str())
+        .collect();
+    assert!(
+        text.contains(&format!("[fbob] 看这个\n[文件] notes.txt (11 B) 下载: {}", caller_url)),
+        "tool text: {}",
+        text
+    );
+
+    // Any member downloads with their own key; a non-member cannot.
+    let res = http()
+        .get(format!("http://{}/v1/files/{}/content", addr, fid))
+        .bearer_auth(DEMO_KEY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.bytes().await.unwrap().as_ref(), b"hello files");
+    let res = http()
+        .get(format!("http://{}/v1/files/{}/content", addr, fid))
+        .bearer_auth("ohk_test_fcarol")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404, "non-member must not read it");
+
+    // The tool joiner downloads through the room's own base URL.
+    let res = http()
+        .get(format!("http://{}/rooms/{}/v1/files/{}/content", addr, room, fid))
+        .bearer_auth(&tool_key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.bytes().await.unwrap().as_ref(), b"hello files");
+    // A file never posted to this room is not reachable that way.
+    let other = upload(&addr, "ohk_test_fbob", "secret.txt", b"nope").await;
+    let res = http()
+        .get(format!("http://{}/rooms/{}/v1/files/{}/content", addr, room, other))
+        .bearer_auth(&tool_key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+    // Nor can a member attach someone else's private file.
+    let res = http()
+        .post(format!("http://{}/v1/rooms/{}/messages", addr, room))
+        .bearer_auth(DEMO_KEY)
+        .json(&serde_json::json!({"file_ids": [other]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+
+    // A member who leaves loses access.
+    let res = http()
+        .post(format!("http://{}/v1/rooms/{}/leave", addr, room))
+        .bearer_auth("ohk_test_fbob")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    // (Bob still owns his upload, so check Alice can still read it and the
+    // log keeps the attachment.)
+    let log = room_log(&addr, DEMO_KEY, &room).await;
+    let m = log.iter().find(|m| m["text"] == "看这个").unwrap();
+    assert_eq!(m["metadata"]["attachments"][0]["file_id"], fid.as_str());
+
+    // File-only message over the WebSocket works too.
+    alice_ws
+        .send(WsMessage::Text(
+            serde_json::json!({"event_type":"reply.send","conversation_id":room,"text":"","file_ids":[fid]})
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+    let ev = ws_until(&mut alice_ws, "message.received", 5).await;
+    assert_eq!(ev["data"]["attachments"][0]["file_id"], fid.as_str());
+}

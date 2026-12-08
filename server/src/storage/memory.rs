@@ -67,6 +67,8 @@ struct MemoryData {
     /// Per-member room notices (dissolved rooms) and whether each has
     /// reached a device. Mirrors the `room_notices` table.
     room_notices: Vec<(crate::storage::traits::RoomNotice, bool)>,
+    /// file_id → conversations it was posted into (`file_shares` table).
+    file_shares: HashMap<String, Vec<String>>,
 }
 
 // ── MemoryStore ──
@@ -1161,6 +1163,19 @@ impl crate::storage::traits::FileRepository for MemoryStore {
             .iter()
             .find(|(_, f)| f.purpose == "output" && f.bytes == bytes)
             .map(|(id, f)| (id.clone(), f.created_at))
+    }
+
+    async fn share_file(&self, file_id: &str, conversation_id: &str) {
+        let mut d = self.data.lock().await;
+        let v = d.file_shares.entry(file_id.to_string()).or_default();
+        if !v.iter().any(|c| c == conversation_id) {
+            v.push(conversation_id.to_string());
+        }
+    }
+
+    async fn file_shares(&self, file_id: &str) -> Vec<String> {
+        let d = self.data.lock().await;
+        d.file_shares.get(file_id).cloned().unwrap_or_default()
     }
 }
 

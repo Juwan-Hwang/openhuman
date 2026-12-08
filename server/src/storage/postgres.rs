@@ -137,6 +137,10 @@ impl PostgresStore {
         // Rollback: 011_room_personal_trash_down.sql by hand.
         let sql11 = include_str!("../../migrations/011_room_personal_trash.sql");
         tx.execute(sql11).await?;
+        // 012: files posted into a room or a 1:1 reply are readable by
+        // whoever can see that conversation. Rollback: 012_file_shares_down.sql.
+        let sql12 = include_str!("../../migrations/012_file_shares.sql");
+        tx.execute(sql12).await?;
         // 001 re-seeds the public demo key on every boot. Outside an
         // explicit demo it must not authenticate anything.
         if std::env::var("OPENHUMAN_DEMO").ok().as_deref() != Some("1") {
@@ -2263,6 +2267,31 @@ impl crate::storage::traits::FileRepository for PostgresStore {
             let created: chrono::DateTime<chrono::Utc> = r.get("created_at");
             (r.get("id"), created.timestamp())
         })
+    }
+
+    async fn share_file(&self, file_id: &str, conversation_id: &str) {
+        let r = sqlx::query(
+            "INSERT INTO file_shares (file_id, conversation_id) VALUES ($1, $2) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(file_id)
+        .bind(conversation_id)
+        .execute(&*self.pool)
+        .await;
+        if let Err(e) = r {
+            tracing::error!("share_file failed: {e}");
+        }
+    }
+
+    async fn file_shares(&self, file_id: &str) -> Vec<String> {
+        sqlx::query("SELECT conversation_id FROM file_shares WHERE file_id = $1")
+            .bind(file_id)
+            .fetch_all(&*self.pool)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| r.try_get::<String, _>("conversation_id").ok())
+            .collect()
     }
 }
 

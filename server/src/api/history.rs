@@ -200,6 +200,10 @@ pub async fn list_messages(
             if let Some(r) = m.metadata.get("request") {
                 v["request"] = r.clone();
             }
+            // Files attached to a room message or a 1:1 reply.
+            if let Some(a) = m.metadata.get("attachments") {
+                v["attachments"] = a.clone();
+            }
             v
         })
         .collect();

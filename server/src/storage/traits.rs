@@ -514,6 +514,14 @@ pub trait FileRepository: Send + Sync {
     /// Prove the seat produced these bytes: the id and creation time of
     /// the purpose=output file holding exactly them.
     async fn find_output_by_bytes(&self, bytes: &[u8]) -> Option<(String, i64)>;
+
+    /// Record that a file was posted into a conversation (a room, or a
+    /// 1:1 reply). Whoever can see that conversation may download it —
+    /// see `api::files::can_read`. Idempotent.
+    async fn share_file(&self, file_id: &str, conversation_id: &str);
+
+    /// The conversations a file was posted into.
+    async fn file_shares(&self, file_id: &str) -> Vec<String>;
 }
 
 // ── API Object Repository ──

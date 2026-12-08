@@ -879,7 +879,16 @@ fn format_room_line(m: &Message) -> String {
         Some(tag) => format!("{} · {}", name, tag),
         None => name,
     };
-    let text = m.content.as_text().unwrap_or("");
+    let mut text = m.content.as_text().unwrap_or("").to_string();
+    // Files posted to the room reach the tool side as readable lines.
+    if let Some(list) = m.metadata.get("attachments").and_then(|v| v.as_array()) {
+        for a in list {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&crate::api::files::attachment_line(a));
+        }
+    }
     format!("[{}] {}\n\n", name, text)
 }
 

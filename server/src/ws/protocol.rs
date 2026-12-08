@@ -335,9 +335,14 @@ pub enum ClientMessage {
     #[serde(rename = "reply.send")]
     ReplySend {
         conversation_id: String,
+        #[serde(default)]
         text: String,
         #[serde(default)]
         invocation_id: Option<String>,
+        /// Files already uploaded to `/v1/files`, attached to this
+        /// message (room or 1:1). Optional; text may then be empty.
+        #[serde(default)]
+        file_ids: Vec<String>,
     },
 
     /// Human updates their presence status.

@@ -847,6 +847,11 @@ pub struct ReplyBody {
     /// for, the audio of a speech request): base64 bytes with a name.
     #[serde(default)]
     attachments: Vec<Attachment>,
+    /// Files already uploaded to `/v1/files`, attached to ANY reply (1:1
+    /// or room), not only API tasks. The tool side reads them as
+    /// `[文件] 名称 (大小) 下载: <url>` lines.
+    #[serde(default)]
+    file_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -867,8 +872,10 @@ fn yes() -> bool {
 pub async fn reply(
     State(app): State<AppState>,
     principal: AuthPrincipal,
+    headers: axum::http::HeaderMap,
     Json(b): Json<ReplyBody>,
 ) -> Response {
+    crate::api::files::remember_base(&headers);
     let seat = attach(&app, &principal).await;
     if let Some(id) = &b.client_msg_id {
         if !seat.first_time(id).await {
@@ -960,6 +967,7 @@ pub async fn reply(
         "conversation_id": b.conversation_id,
         "text": b.text,
         "invocation_id": b.invocation_id,
+        "file_ids": b.file_ids,
     });
     crate::ws::handler::handle_client_message(
         &ev.to_string(),

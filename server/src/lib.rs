@@ -572,7 +572,11 @@ pub fn build_router(state: AppState) -> Router {
             )
             .route(
                 "/v1/rooms/:room_id/messages",
-                get(api::rooms::room_messages),
+                get(api::rooms::room_messages).post(api::rooms::post_room_message),
+            )
+            .route(
+                "/rooms/:room_id/v1/files/:file_id/content",
+                get(api::files::room_content),
             )
             .route("/v1/rooms/:room_id/callers", get(api::rooms::room_callers))
             .route(

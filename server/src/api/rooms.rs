@@ -605,6 +605,89 @@ pub async fn room_messages(
     Ok(Json(json!({"messages": out})))
 }
 
+/// `POST /v1/rooms/:id/messages` — any member posts a message, with
+/// optional files already uploaded to `/v1/files`:
+/// `{"text": "看这个", "file_ids": ["file-…"]}` (text may be empty when
+/// files are attached). Same ingest as a WebSocket `reply.send`: stored in
+/// the room log, fanned out as `message.received` (with `attachments`),
+/// streamed to tool joiners as readable `[文件] …` lines. Every member may
+/// then download the files.
+#[derive(Deserialize)]
+pub struct PostRoomMessage {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    file_ids: Vec<String>,
+}
+
+pub async fn post_room_message(
+    State(app): State<AppState>,
+    principal: axum::Extension<AuthPrincipal>,
+    headers: HeaderMap,
+    Path(room_id): Path<String>,
+    Json(body): Json<PostRoomMessage>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    crate::api::files::remember_base(&headers);
+    require_room(&app, &room_id).await?;
+    let human_id = actor(&principal);
+    if app.room.room_member_role(&room_id, &human_id).await.is_none() {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "not_a_member",
+            "You are not a member of this room.",
+        ));
+    }
+    let text = body.text.trim().to_string();
+    if text.is_empty() && body.file_ids.is_empty() {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "empty_message",
+            "A message needs text or at least one file.",
+        ));
+    }
+    let attachments = crate::api::files::attach_to_conversation(
+        &app,
+        &room_id,
+        true,
+        &body.file_ids,
+        &human_id,
+        &principal.agent.id,
+    )
+    .await
+    .map_err(|m| err(StatusCode::BAD_REQUEST, "bad_attachment", &m))?;
+    let mut meta = HashMap::new();
+    if !attachments.is_empty() {
+        meta.insert("attachments".to_string(), Value::Array(attachments));
+    }
+    let name = principal.human.display_name.clone();
+    let sender = ParticipantRef::human_named(&human_id, &name);
+    let Some(stored) =
+        crate::rooms::append_and_broadcast(&app, &room_id, sender, &text, meta).await
+    else {
+        return Err(err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "append_failed",
+            "Could not post the message.",
+        ));
+    };
+    // The idle-release clock counts from member speech, as on the WS path.
+    let room = require_room(&app, &room_id).await?;
+    let idle = crate::rooms::idle_secs(&room.metadata);
+    app.rooms.note_member_speech(&room_id, &app, idle).await;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "id": stored.id,
+            "room_seq": stored.room_seq,
+            "sender_id": stored.sender.participant_id,
+            "sender_name": stored.sender.display_name,
+            "text": text,
+            "metadata": stored.metadata,
+            "created_at": stored.created_at,
+        })),
+    ))
+}
+
 // ── Connected callers (owner tool-call targets) ──
 
 /// `GET /v1/rooms/:id/callers` — the AI callers reachable in this room,
