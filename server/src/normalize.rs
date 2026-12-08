@@ -113,6 +113,22 @@ fn normalize_parts(client: &ClientType, parts: &[ContentPart]) -> String {
             format!("{msg}\n{}", notes.join("\n"))
         }
     };
+    // WorkBuddy splits a mid-turn message across parts: the queue reminder
+    // opens in one part, the typed `<user_query>` sits inside it, and the
+    // closing trailer ("Address this before completing your current
+    // task.\n</system-reminder>") arrives as the newest part on its own.
+    // The envelope is the signal: the newest part that carries one wins
+    // over a newer part that carries none.
+    if matches!(client, ClientType::WorkBuddy) {
+        for part in parts.iter().rev() {
+            if part.part_type != "text" {
+                continue;
+            }
+            if let Some(q) = part.text.as_deref().and_then(|t| extract_tag(t, "user_query")) {
+                return with_notes(q);
+            }
+        }
+    }
     for part in parts.iter().rev() {
         if part.part_type != "text" {
             continue;
@@ -309,6 +325,20 @@ mod tests {
         assert_eq!(
             normalize_user_message(&ClientType::WorkBuddy, &content),
             "second"
+        );
+    }
+
+    #[test]
+    fn workbuddy_mid_turn_trailer_part_does_not_replace_the_query() {
+        // Measured 2026-12-08 (WorkBuddy 5.11.3, room ingress): the trailer
+        // of the message-queue reminder came as its own, newest part.
+        let content = parts(&[
+            "<system-reminder data-role=\"message-queue\">\nThe user sent a new message while you were working:\n<system-reminder data-role=\"user-context\">ctx</system-reminder>\n<user_query>ai端收到</user_query>",
+            "\nAddress this before completing your current task.\n</system-reminder>",
+        ]);
+        assert_eq!(
+            normalize_user_message(&ClientType::WorkBuddy, &content),
+            "ai端收到"
         );
     }
 
