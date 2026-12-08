@@ -270,25 +270,147 @@ String? originLabel(String? origin) => switch (origin) {
 /// Detail of one group room (members, roles, settings metadata), fetched
 /// on demand when a group conversation is open. `null` when the id is not
 /// a room or the fetch failed — the UI degrades to the plain chat then.
+///
+/// A successful fetch also writes the member count back to the room's row,
+/// so the sidebar, the header and the details pane never disagree.
 final roomInfoProvider =
     FutureProvider.family<Map<String, dynamic>?, String>((ref, roomId) async {
-  final info = ref
-      .watch(conversationListProvider)
-      .entries
-      .where((c) => c.id == roomId)
-      .firstOrNull;
-  if (info == null || !info.isGroup) return null;
+  // Only whether this id is a group matters here: watching the whole list
+  // refetched the room on every message anywhere.
+  final isGroup = ref.watch(conversationListProvider.select(
+    (s) => s.entries.any((c) => c.id == roomId && c.isGroup),
+  ));
+  if (!isGroup) return null;
+  final client = ref.read(openHumanClientProvider);
+  // Someone joined or left: fetch the member list again.
+  final sub = client.rawEvents
+      .where((e) =>
+          e.conversationId == roomId && e.eventType.startsWith('room.member_'))
+      .listen((_) => ref.invalidateSelf());
+  ref.onDispose(sub.cancel);
   try {
-    final client = ref.read(openHumanClientProvider);
     final room = await client.getRoom(roomId);
+    final members =
+        ((room['members'] as List?) ?? const []).whereType<Map<String, dynamic>>();
     // Members' current names and pictures, for every avatar in the app.
-    People.instance.absorbMembers(
-      ((room['members'] as List?) ?? const []).whereType<Map<String, dynamic>>(),
-    );
+    People.instance.absorbMembers(members);
+    ref
+        .read(conversationListProvider.notifier)
+        .setMemberCount(roomId, members.length);
     return room;
-  } catch (_) {
+  } catch (e) {
+    // 403 not_a_member: I was removed while away.
+    if (e.toString().contains('not_a_member')) {
+      ref.read(conversationListProvider.notifier).markRemoved(roomId);
+    }
     return null;
   }
+});
+
+/// Rooms I am no longer in (kicked, or I left on another device). The
+/// composer closes and my unsent messages there read as not sent.
+final removedRoomsProvider = StateProvider<Set<String>>((ref) => const {});
+
+/// The AI callers connected to a room through its Base URL — the same
+/// list the room sheet's 已连接的工具 shows. Empty when unknown.
+final roomCallersProvider = FutureProvider.family<List<Map<String, dynamic>>,
+    String>((ref, roomId) async {
+  try {
+    return await ref.read(openHumanClientProvider).listRoomCallers(roomId);
+  } catch (_) {
+    return const [];
+  }
+});
+
+/// One connected AI in a room: a caller key, with however many sessions
+/// (windows) it has open.
+class RoomAi {
+  const RoomAi({
+    required this.keyId,
+    required this.name,
+    required this.sessions,
+    required this.live,
+    required this.tools,
+  });
+  final String keyId;
+
+  /// The key's name, without the session tag.
+  final String name;
+  final int sessions;
+  final bool live;
+  final int tools;
+}
+
+/// Callers grouped by key: two windows of the same AI count once.
+List<RoomAi> roomAis(List<Map<String, dynamic>> callers) {
+  final byKey = <String, List<Map<String, dynamic>>>{};
+  for (final c in callers) {
+    final key = c['key_id'] as String? ??
+        (c['target'] as String?)?.split(':').first ??
+        c['display_name'] as String? ??
+        '?';
+    byKey.putIfAbsent(key, () => []).add(c);
+  }
+  return [
+    for (final e in byKey.entries)
+      RoomAi(
+        keyId: e.key,
+        name: _stripTag(
+          e.value.first['display_name'] as String? ?? e.key,
+          e.value.first['session'] as String?,
+        ),
+        sessions: e.value.length,
+        live: e.value.any((c) => c['live'] == true),
+        tools: e.value
+            .expand((c) => (c['tools'] as List?) ?? const [])
+            .map((t) => t is Map ? (t['name'] ?? t['id']) : t)
+            .toSet()
+            .length,
+      ),
+  ];
+}
+
+String _stripTag(String name, String? tag) {
+  if (tag != null && name.endsWith(' · $tag')) {
+    return name.substring(0, name.length - tag.length - 3);
+  }
+  return name;
+}
+
+/// Who is in a room: people (members) and connected AIs. The one count
+/// the header, the details pane and the sidebar all show.
+class RoomHeadcount {
+  const RoomHeadcount({this.people, this.ais = 0});
+
+  /// Members; null before anything is known.
+  final int? people;
+
+  /// Connected AI callers (by key).
+  final int ais;
+
+  /// "2 人 · 1 个 AI", "2 人", or null when nothing is known.
+  String? get label {
+    if (people == null && ais == 0) return null;
+    return [
+      if (people != null) '$people 人',
+      if (ais > 0) '$ais 个 AI',
+    ].join(' · ');
+  }
+}
+
+final roomHeadcountProvider =
+    Provider.family<RoomHeadcount, String>((ref, roomId) {
+  final room = ref.watch(roomInfoProvider(roomId)).valueOrNull;
+  final listed = ref.watch(conversationListProvider.select(
+    (s) => s.entries.where((c) => c.id == roomId).firstOrNull?.memberCount,
+  ));
+  final members = (room?['members'] as List?)?.length;
+  final callers =
+      ref.watch(roomCallersProvider(roomId)).valueOrNull ?? const [];
+  return RoomHeadcount(
+    people: members ?? listed,
+    ais: roomAis(callers).length,
+  );
 });
 
 /// Whether the signed-in human owns this room (§10.6: owner-only controls
@@ -338,6 +460,10 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
       c.lastFailed = false;
       c.waiting = !mine;
       if (!mine && data.conversationId != active) c.unread++;
+      // An AI speaking in a room may be one that just connected.
+      if (c.isGroup && data.senderType == 'agent') {
+        _refreshCallers(data.conversationId);
+      }
       state = state.copyWith(
         entries: existing == null
             ? [c, ...entries]
@@ -354,7 +480,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
         return;
       }
       if (e.eventType.startsWith('room.member_')) {
-        _ref.invalidate(roomInfoProvider(e.conversationId));
+        _onMemberEvent(e);
         return;
       }
       if (e.eventType != 'message.received') return;
@@ -384,6 +510,76 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
 
   final Ref _ref;
   late final StreamSubscription _msgSub;
+
+  /// When each room's caller list was last asked for.
+  final Map<String, DateTime> _callersAt = {};
+
+  void _refreshCallers(String roomId, {bool force = false}) {
+    final now = DateTime.now();
+    final last = _callersAt[roomId];
+    if (!force &&
+        last != null &&
+        now.difference(last) < const Duration(seconds: 20)) {
+      return;
+    }
+    _callersAt[roomId] = now;
+    _ref.invalidate(roomCallersProvider(roomId));
+  }
+
+  /// `room.member_joined` / `room.member_left`: the count moves at once,
+  /// then the member list is fetched again for the exact figure.
+  void _onMemberEvent(oh.OpenHumanEvent e) {
+    final roomId = e.conversationId;
+    final who = e.data['participant_id'] as String?;
+    final me = _ref.read(currentHumanProvider)?.id ??
+        _ref.read(openHumanClientProvider).currentHuman?.id;
+    final c = state.entries.where((c) => c.id == roomId).firstOrNull;
+    if (c != null && c.memberCount != null) {
+      final delta = e.eventType == 'room.member_joined'
+          ? 1
+          : e.eventType == 'room.member_left'
+              ? -1
+              : 0;
+      if (delta != 0) {
+        setMemberCount(roomId, (c.memberCount! + delta).clamp(0, 1 << 20));
+      }
+    }
+    if (e.eventType == 'room.member_left' && who != null && who == me) {
+      markRemoved(roomId);
+      return;
+    }
+    if (e.eventType == 'room.member_joined' && who != null && who == me) {
+      final removed = _ref.read(removedRoomsProvider);
+      if (removed.contains(roomId)) {
+        _ref.read(removedRoomsProvider.notifier).state = {...removed}
+          ..remove(roomId);
+      }
+    }
+    // roomInfoProvider refetches itself on the same event (it depends on
+    // this list, so it cannot be invalidated from here).
+    _refreshCallers(roomId, force: true);
+  }
+
+  /// The room's member count, as the member list last said.
+  void setMemberCount(String id, int count) {
+    final i = state.entries.indexWhere((c) => c.id == id);
+    if (i < 0 || state.entries[i].memberCount == count) return;
+    final entries = [...state.entries];
+    entries[i] = entries[i].copyWith(memberCount: count);
+    state = state.copyWith(entries: entries);
+  }
+
+  /// I am no longer in this room. Said once: my own seat leaves the
+  /// count, and the composer closes.
+  void markRemoved(String id) {
+    final removed = _ref.read(removedRoomsProvider);
+    if (removed.contains(id)) return;
+    _ref.read(removedRoomsProvider.notifier).state = {...removed, id};
+    final c = state.entries.where((c) => c.id == id).firstOrNull;
+    if (c?.memberCount != null && c!.memberCount! > 0) {
+      setMemberCount(id, c.memberCount! - 1);
+    }
+  }
   late final StreamSubscription _connSub;
   late final StreamSubscription _rawSub;
   bool _populated = false;

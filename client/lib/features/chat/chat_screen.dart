@@ -411,6 +411,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }) {
     final caller = activeInfo?.caller;
     final connected = connState == oh.ConnectionState.connected;
+    // One count for the room everywhere: members plus connected AIs.
+    final headcount = isGroup && activeConvId != null
+        ? ref.watch(roomHeadcountProvider(activeConvId))
+        : null;
     final topBar = _TopBar(
       compact: fit.isCompact,
       title: activeInfo?.displayName ?? human?.displayName ?? 'OpenHuman',
@@ -428,9 +432,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   size: fit.isCompact ? Sz.avatarSm : Sz.avatar,
                 ),
       via: isGroup
-          ? (activeInfo?.memberCount == null
-              ? '群聊'
-              : '群聊 · ${activeInfo!.memberCount} 人')
+          ? [
+              '群聊',
+              if (headcount?.label != null) headcount!.label!,
+            ].join(' · ')
           : activeInfo?.via ?? caller?.via,
       // My own connection only speaks up when it is not fine.
       connection: activeInfo != null || connected
@@ -767,7 +772,7 @@ class _TopBar extends StatelessWidget {
   /// The person's (or room's) face; null with no conversation open.
   final Widget? avatar;
 
-  /// "经由 Claude Code", "群聊 · 4 人".
+  /// "经由 Claude Code", "群聊 · 4 人 · 1 个 AI".
   final String? via;
 
   /// My own connection, when it needs saying.

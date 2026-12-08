@@ -349,6 +349,10 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
       });
     final names = roomMemberNames(room);
     final client = ref.read(openHumanClientProvider);
+    final headcount = ref.watch(roomHeadcountProvider(info.id));
+    final ais = roomAis(
+      ref.watch(roomCallersProvider(info.id)).valueOrNull ?? const [],
+    );
 
     return ListView(
       key: const ValueKey('details-room'),
@@ -370,7 +374,7 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
         const SizedBox(height: Sp.x1),
         Text(
           [
-            '${members.isEmpty ? (info.memberCount ?? 0) : members.length} 人',
+            headcount.label ?? '0 人',
             if (isOwner) '群主',
           ].join(' · '),
           textAlign: TextAlign.center,
@@ -412,6 +416,13 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
                             memberId(m)!,
                           )
                       : null,
+                ),
+              // Connected AIs speak here too: listed with the people,
+              // marked as AI.
+              for (final a in ais)
+                _AiRow(
+                  key: ValueKey('member-ai-${a.keyId}'),
+                  ai: a,
                 ),
             ],
           ),
@@ -621,6 +632,53 @@ class _MemberRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(Rd.md),
         onTap: () => ProfileSheet.show(context),
         child: row,
+      ),
+    );
+  }
+}
+
+/// A connected AI in the member list.
+class _AiRow extends StatelessWidget {
+  const _AiRow({super.key, required this.ai});
+  final RoomAi ai;
+
+  @override
+  Widget build(BuildContext context) {
+    final sub = [
+      ai.live ? '在线' : '空闲',
+      if (ai.sessions > 1) '${ai.sessions} 个会话',
+      if (ai.tools > 0) '${ai.tools} 个工具',
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Sp.x3, vertical: 7),
+      child: Row(
+        children: [
+          PersonAvatar(name: ai.name, size: Sz.avatarSm),
+          const SizedBox(width: Sp.x25),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  ai.name,
+                  style: Ty.name.copyWith(color: Dk.t1Soft),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  sub,
+                  style: Ty.small.copyWith(fontSize: 11, color: Dk.t3),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: Sp.x15),
+          Tag('AI', color: Dk.blue, floor: Dk.blueFloor),
+          const Spacer(),
+        ],
       ),
     );
   }

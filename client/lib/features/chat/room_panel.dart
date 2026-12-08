@@ -419,13 +419,10 @@ class _CallersSection extends ConsumerStatefulWidget {
 }
 
 class _CallersSectionState extends ConsumerState<_CallersSection> {
-  late Future<List<Map<String, dynamic>>> _callers = _load();
-
-  Future<List<Map<String, dynamic>>> _load() =>
-      ref.read(openHumanClientProvider).listRoomCallers(widget.roomId);
-
   @override
   Widget build(BuildContext context) {
+    // The same list the header and details pane count AIs from.
+    final callersAsync = ref.watch(roomCallersProvider(widget.roomId));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -436,21 +433,20 @@ class _CallersSectionState extends ConsumerState<_CallersSection> {
             IconButton(
               icon: const Icon(Icons.refresh, size: 18),
               tooltip: '刷新',
-              onPressed: () => setState(() => _callers = _load()),
+              onPressed: () =>
+                  ref.invalidate(roomCallersProvider(widget.roomId)),
             ),
           ],
         ),
-        FutureBuilder<List<Map<String, dynamic>>>(
-          future: _callers,
-          builder: (context, snap) {
-            if (snap.connectionState != ConnectionState.done) {
+        Builder(
+          builder: (context) {
+            if (callersAsync.isLoading && !callersAsync.hasValue) {
               return const Padding(
                 padding: EdgeInsets.all(8),
                 child: LinearProgressIndicator(),
               );
             }
-            if (snap.hasError) return const Text('无法加载');
-            final callers = snap.data ?? const [];
+            final callers = callersAsync.valueOrNull ?? const [];
             if (callers.isEmpty) {
               return Text(
                 '无已连接的工具',
