@@ -485,7 +485,7 @@ class _CallersSectionState extends ConsumerState<_CallersSection> {
         dense: true,
         contentPadding: EdgeInsets.zero,
         leading: Icon(
-          Icons.smart_toy_outlined,
+          Icons.person_outline,
           size: 20,
           color: c['live'] == true ? Dk.t1 : Dk.t2,
         ),
