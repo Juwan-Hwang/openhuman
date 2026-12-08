@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use serde_json::Value;
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{broadcast, oneshot, Mutex};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
@@ -133,6 +133,54 @@ pub enum RoomSignal {
     },
 }
 
+/// Why the server cut a caller's open request. The stream that is cut
+/// ends with this notice as readable assistant text, then a normal
+/// `stop` and `[DONE]`, so the person's tool shows why instead of an
+/// empty reply (and does not retry blindly).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamClose {
+    /// The room owner removed this person (their room key is revoked).
+    CallerRemoved { room_title: String },
+    /// The room itself is gone (the owner left, which deletes it).
+    RoomClosed { room_title: String },
+}
+
+impl StreamClose {
+    /// Machine-readable code, the same one later requests are refused with.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::CallerRemoved { .. } => "caller_removed",
+            Self::RoomClosed { .. } => "room_closed",
+        }
+    }
+
+    /// HTTP status the equivalent refusal carries.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::CallerRemoved { .. } => 403,
+            Self::RoomClosed { .. } => 404,
+        }
+    }
+
+    /// The text the person sees in their tool.
+    pub fn notice(&self) -> String {
+        match self {
+            Self::CallerRemoved { room_title } => format!(
+                "【OpenHuman】你已被群主移出群聊「{}」，不能再在这里发消息。（错误码 {} {}）",
+                room_title,
+                self.status(),
+                self.code()
+            ),
+            Self::RoomClosed { room_title } => format!(
+                "【OpenHuman】群聊「{}」已解散，不能再在这里发消息。（错误码 {} {}）",
+                room_title,
+                self.status(),
+                self.code()
+            ),
+        }
+    }
+}
+
 /// Per-room turn state for the idle-release timer.
 #[derive(Default)]
 struct TurnState {
@@ -224,6 +272,21 @@ pub enum TargetError {
 pub struct StreamEntry {
     generation: u64,
     handle: AbortHandle,
+    /// Tells the request's frontend why it is being cut, so it can end
+    /// with a readable notice instead of a bare close. Taken once.
+    closer: Option<oneshot::Sender<StreamClose>>,
+}
+
+impl StreamEntry {
+    /// Cut this stream. With a reason the frontend writes the notice and
+    /// finishes cleanly; the reason is sent BEFORE the pump is aborted, so
+    /// the frontend sees it no later than the pump's channel closing.
+    fn close(mut self, reason: Option<&StreamClose>) {
+        if let (Some(tx), Some(r)) = (self.closer.take(), reason) {
+            let _ = tx.send(r.clone());
+        }
+        self.handle.abort();
+    }
 }
 
 /// Aborts the replaced stream when a newer request on its triple lands,
@@ -342,7 +405,7 @@ impl RoomHub {
         );
         let mut streams = self.streams.lock().await;
         if let Some(prev) = streams.remove(&key) {
-            prev.handle.abort();
+            prev.close(None);
         }
     }
 
@@ -355,6 +418,7 @@ impl RoomHub {
         key_id: &str,
         session_key: &str,
         handle: AbortHandle,
+        closer: oneshot::Sender<StreamClose>,
         tools: Vec<String>,
         tool_specs: Vec<Value>,
         display_name: &str,
@@ -383,7 +447,14 @@ impl RoomHub {
             },
         );
         let mut streams = self.streams.lock().await;
-        streams.insert(key.clone(), StreamEntry { generation, handle });
+        streams.insert(
+            key.clone(),
+            StreamEntry {
+                generation,
+                handle,
+                closer: Some(closer),
+            },
+        );
         StreamGuard {
             hub: self.clone(),
             key,
@@ -541,8 +612,23 @@ impl RoomHub {
 
     /// Drop every piece of hub state a room owned (channel, turn timer,
     /// streams, streaks, activity). Called when the room is deleted so the
-    /// maps don't grow monotonically.
-    pub async fn remove_room(&self, room_id: &str) {
+    /// maps don't grow monotonically. Open caller requests end with the
+    /// `close` notice; they are cut BEFORE the channel goes, so no stream
+    /// sees its pump die before it knows why.
+    pub async fn remove_room(&self, room_id: &str, close: StreamClose) {
+        {
+            let mut streams = self.streams.lock().await;
+            let doomed: Vec<TripleKey> = streams
+                .keys()
+                .filter(|(r, _, _)| r == room_id)
+                .cloned()
+                .collect();
+            for key in doomed {
+                if let Some(entry) = streams.remove(&key) {
+                    entry.close(Some(&close));
+                }
+            }
+        }
         self.channels.lock().await.remove(room_id);
         if let Some(state) = self.turns.lock().await.remove(room_id) {
             if let Some(timer) = state.timer {
@@ -558,18 +644,6 @@ impl RoomHub {
             .lock()
             .await
             .retain(|(r, _, _), _| r != room_id);
-        let mut streams = self.streams.lock().await;
-        let doomed: Vec<TripleKey> = streams
-            .keys()
-            .filter(|(r, _, _)| r == room_id)
-            .cloned()
-            .collect();
-        for key in doomed {
-            if let Some(entry) = streams.remove(&key) {
-                entry.handle.abort();
-            }
-        }
-        drop(streams);
         self.empty_streaks
             .lock()
             .await
@@ -578,8 +652,9 @@ impl RoomHub {
 
     /// Forget one caller key in a room: its listing, parked invocations and
     /// open streams. Used when the owner removes that person; their key is
-    /// revoked separately, so they cannot come back on it.
-    pub async fn drop_caller(&self, room_id: &str, key_id: &str) {
+    /// revoked separately, so they cannot come back on it. Each open
+    /// request of theirs ends at once with the `close` notice.
+    pub async fn drop_caller(&self, room_id: &str, key_id: &str, close: StreamClose) {
         let hit = |(r, k, _): &TripleKey| r == room_id && k == key_id;
         self.callers.lock().await.retain(|t, _| !hit(t));
         self.pending.lock().await.retain(|t, _| !hit(t));
@@ -588,7 +663,7 @@ impl RoomHub {
         let doomed: Vec<TripleKey> = streams.keys().filter(|t| hit(t)).cloned().collect();
         for key in doomed {
             if let Some(entry) = streams.remove(&key) {
-                entry.handle.abort();
+                entry.close(Some(&close));
             }
         }
     }

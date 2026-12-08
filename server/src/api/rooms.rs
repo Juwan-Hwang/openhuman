@@ -45,7 +45,7 @@ async fn require_room(
         _ => Err(err(
             StatusCode::NOT_FOUND,
             "room_not_found",
-            "No such room.",
+            crate::auth::MSG_ROOM_NOT_FOUND,
         )),
     }
 }
@@ -407,7 +407,7 @@ pub async fn leave_room(
     principal: axum::Extension<AuthPrincipal>,
     Path(room_id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    require_room(&app, &room_id).await?;
+    let room = require_room(&app, &room_id).await?;
     let human_id = actor(&principal);
     let role = app.room.room_member_role(&room_id, &human_id).await;
     let name = principal.human.display_name.clone();
@@ -422,7 +422,11 @@ pub async fn leave_room(
             // Owners cannot be removed by the member path; delete the room.
             app.conversation.delete_permanent(&room_id).await;
             // Drop hub state (channel, timers, streams, streaks) with it.
-            app.rooms.remove_room(&room_id).await;
+            // Callers still waiting on a reply are told the room is gone.
+            let close = crate::rooms::StreamClose::RoomClosed {
+                room_title: room.title.clone().unwrap_or_else(|| room_id.clone()),
+            };
+            app.rooms.remove_room(&room_id, close).await;
         }
         Some(_) => {
             app.room.room_remove_member(&room_id, &human_id).await;
@@ -607,7 +611,7 @@ pub async fn remove_caller(
     principal: axum::Extension<AuthPrincipal>,
     Path((room_id, key_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    require_room(&app, &room_id).await?;
+    let room = require_room(&app, &room_id).await?;
     let owner_id = actor(&principal);
     require_owner(&app, &room_id, &owner_id).await?;
     let caller = app
@@ -624,7 +628,12 @@ pub async fn remove_caller(
         ));
     };
     app.identity.revoke_key(&owner_id, &key_id).await;
-    app.rooms.drop_caller(&room_id, &key_id).await;
+    // Their open request (if any) ends now with a readable notice and a
+    // clean stop, instead of an empty close their tool would retry.
+    let close = crate::rooms::StreamClose::CallerRemoved {
+        room_title: room.title.clone().unwrap_or_else(|| room_id.clone()),
+    };
+    app.rooms.drop_caller(&room_id, &key_id, close).await;
     let event = protocol::room_member_left(&room_id, &key_id, &caller.display_name, "kicked");
     crate::rooms::broadcast_event(&app, &room_id, &event).await;
     Ok(Json(json!({"removed": key_id})))

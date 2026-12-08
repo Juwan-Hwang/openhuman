@@ -1588,3 +1588,247 @@ async fn codex_title_side_call_bypasses_room_log() {
     assert_eq!(res.status(), 200);
     assert!(room_log(&addr, DEMO_KEY, &room).await.is_empty());
 }
+
+// ════════════════════════════════════════════════════════════
+// Removed callers and closed rooms: a clear notice, never a hang
+// ════════════════════════════════════════════════════════════
+
+/// Read a chat SSE stream to its end: the content text, the finish
+/// reasons seen, and whether `[DONE]` arrived before the deadline.
+async fn sse_to_end(
+    res: reqwest::Response,
+    timeout: std::time::Duration,
+) -> (String, Vec<String>, bool) {
+    let mut stream = res.bytes_stream();
+    let mut buf = String::new();
+    let (mut text, mut finishes) = (String::new(), Vec::new());
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        match tokio::time::timeout_at(deadline, stream.next()).await {
+            Ok(Some(Ok(bytes))) => {
+                buf.push_str(&String::from_utf8_lossy(&bytes));
+                while let Some(pos) = buf.find("\n\n") {
+                    let frame = buf[..pos].to_string();
+                    buf = buf[pos + 2..].to_string();
+                    for line in frame.lines() {
+                        let Some(data) = line.strip_prefix("data: ") else {
+                            continue;
+                        };
+                        if data == "[DONE]" {
+                            return (text, finishes, true);
+                        }
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(data) {
+                            if let Some(t) = v["choices"][0]["delta"]["content"].as_str() {
+                                text.push_str(t);
+                            }
+                            if let Some(f) = v["choices"][0]["finish_reason"].as_str() {
+                                finishes.push(f.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => return (text, finishes, false),
+        }
+    }
+}
+
+async fn caller_key_id(addr: &std::net::SocketAddr, room: &str) -> String {
+    for _ in 0..20 {
+        if let Some(c) = room_callers(addr, room).await.first() {
+            return c["key_id"].as_str().unwrap().to_string();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("caller never listed");
+}
+
+async fn remove_caller(addr: &std::net::SocketAddr, room: &str, key_id: &str) {
+    let res = http()
+        .delete(format!(
+            "http://{}/v1/rooms/{}/caller-keys/{}",
+            addr, room, key_id
+        ))
+        .bearer_auth(DEMO_KEY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "{}", res.text().await.unwrap());
+}
+
+#[tokio::test]
+async fn kicked_open_stream_gets_the_notice_and_done_at_once() {
+    let (_app, addr) = app_with_humans(&[]).await;
+    let room = create_room(&addr, DEMO_KEY, "移出测试").await;
+    let key = mint_caller_key(&addr, DEMO_KEY, &room, "小明的 WorkBuddy").await;
+    let req = open_stream(&addr, &room, &key, "conv-kick", "我在等回复").await;
+    assert_eq!(req.status(), 200);
+    let key_id = caller_key_id(&addr, &room).await;
+
+    let started = std::time::Instant::now();
+    remove_caller(&addr, &room, &key_id).await;
+    let (text, finishes, done) = sse_to_end(req, std::time::Duration::from_secs(5)).await;
+    assert!(done, "stream ends with [DONE]; text so far: {}", text);
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1500),
+        "the notice arrives at once, not at the segment clock: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        text.contains("【OpenHuman】你已被群主移出群聊「移出测试」"),
+        "readable notice, got: {}",
+        text
+    );
+    assert!(
+        text.contains("403 caller_removed"),
+        "code in the notice: {}",
+        text
+    );
+    assert_eq!(finishes.last().map(|s| s.as_str()), Some("stop"));
+
+    // The retry is refused at once with a clear code, not wrong_key_scope.
+    let res = http()
+        .post(format!("http://{}/rooms/{}/v1/chat/completions", addr, room))
+        .bearer_auth(&key)
+        .json(&serde_json::json!({"model":"x","stream":true,"messages":[{"role":"user","content":"还在吗"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    assert_eq!(
+        res.headers()
+            .get("connection")
+            .and_then(|v| v.to_str().ok()),
+        Some("close")
+    );
+    let body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "caller_removed");
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("你已被移出这个群聊"));
+
+    // Anthropic line: same code, Anthropic error shape.
+    let res = http()
+        .post(format!("http://{}/rooms/{}/v1/messages", addr, room))
+        .header("x-api-key", &key)
+        .json(&serde_json::json!({"model":"x","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    let body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "permission_error");
+    assert_eq!(body["error"]["code"], "caller_removed");
+}
+
+#[tokio::test]
+async fn kicked_non_streaming_request_completes_with_the_notice() {
+    let (_app, addr) = app_with_humans(&[]).await;
+    let room = create_room(&addr, DEMO_KEY, "非流式移出").await;
+    let key = mint_caller_key(&addr, DEMO_KEY, &room, "小红的 Cursor").await;
+    let url = format!("http://{}/rooms/{}/v1/chat/completions", addr, room);
+    let key2 = key.clone();
+    let pending = tokio::spawn(async move {
+        http()
+            .post(url)
+            .bearer_auth(&key2)
+            .header("x-conversation-id", "conv-kick-ns")
+            .json(&serde_json::json!({
+                "model": "room", "stream": false,
+                "messages": [{"role":"user","content":"等回复"}],
+                "tools": bash_tool(),
+            }))
+            .send()
+            .await
+            .unwrap()
+    });
+    let key_id = caller_key_id(&addr, &room).await;
+    remove_caller(&addr, &room, &key_id).await;
+    let res = tokio::time::timeout(std::time::Duration::from_secs(5), pending)
+        .await
+        .expect("no hang")
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(body["choices"][0]["finish_reason"], "stop");
+    let content = body["choices"][0]["message"]["content"].as_str().unwrap();
+    assert!(
+        content.contains("你已被群主移出群聊「非流式移出」"),
+        "{}",
+        content
+    );
+    assert!(content.contains("caller_removed"), "{}", content);
+}
+
+#[tokio::test]
+async fn room_closed_mid_stream_tells_the_caller() {
+    let (_app, addr) = app_with_humans(&[]).await;
+    let room = create_room(&addr, DEMO_KEY, "解散测试").await;
+    let key = mint_caller_key(&addr, DEMO_KEY, &room, "小明的 Codex").await;
+    let req = open_stream(&addr, &room, &key, "conv-closed", "在吗").await;
+    let _ = caller_key_id(&addr, &room).await;
+
+    let res = http()
+        .post(format!("http://{}/v1/rooms/{}/leave", addr, room))
+        .bearer_auth(DEMO_KEY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let (text, finishes, done) = sse_to_end(req, std::time::Duration::from_secs(3)).await;
+    assert!(done, "[DONE] after the notice: {}", text);
+    assert!(text.contains("群聊「解散测试」已解散"), "{}", text);
+    assert!(text.contains("room_closed"), "{}", text);
+    assert_eq!(finishes.last().map(|s| s.as_str()), Some("stop"));
+
+    // Key revoked with a room that no longer exists: key_revoked.
+    let res = http()
+        .post(format!(
+            "http://{}/rooms/{}/v1/chat/completions",
+            addr, room
+        ))
+        .bearer_auth(&key)
+        .json(&serde_json::json!({"model":"x","messages":[{"role":"user","content":"hi"}]}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    let body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "key_revoked");
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("这个密钥已失效"));
+}
+
+#[tokio::test]
+async fn unknown_and_missing_keys_are_refused_in_both_languages() {
+    let (_app, addr) = app_with_humans(&[]).await;
+    let room = create_room(&addr, DEMO_KEY, "密钥测试").await;
+    let url = format!("http://{}/rooms/{}/v1/chat/completions", addr, room);
+    let body =
+        serde_json::json!({"model":"x","stream":true,"messages":[{"role":"user","content":"hi"}]});
+
+    let res = http()
+        .post(&url)
+        .bearer_auth("ohk_nope")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+    let v: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(v["error"]["code"], "invalid_api_key");
+    assert!(v["error"]["message"].as_str().unwrap().contains("密钥无效"));
+
+    let res = http().post(&url).json(&body).send().await.unwrap();
+    assert_eq!(res.status(), 401);
+    let v: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(v["error"]["code"], "missing_api_key");
+    assert!(v["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("缺少 API Key"));
+}

@@ -105,11 +105,13 @@ async fn a_friend_gets_a_key_of_their_own_and_loses_it_alone() {
         .send()
         .await
         .unwrap();
-    assert!(
-        after.status() == 401 || after.status() == 403,
-        "a revoked key still asks: {}",
-        after.status()
-    );
+    assert_eq!(after.status(), 403, "a revoked key still asks");
+    let body: Value = after.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "key_revoked", "{}", body);
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("这个密钥已失效"));
     let seat = http()
         .get(format!("{base}/v1/seat/caller-keys"))
         .bearer_auth(SEAT)

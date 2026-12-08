@@ -357,10 +357,12 @@ async fn messages_inner(
                     .map(|s| s.to_string())
             })
             .unwrap_or_else(|| "request failed".to_string());
-        let kind = if status == StatusCode::CONFLICT {
-            "overloaded_error"
-        } else {
-            "api_error"
+        let kind = match status {
+            StatusCode::CONFLICT => "overloaded_error",
+            StatusCode::UNAUTHORIZED => "authentication_error",
+            StatusCode::FORBIDDEN => "permission_error",
+            StatusCode::NOT_FOUND => "not_found_error",
+            _ => "api_error",
         };
         return anthropic_error(status, kind, &msg);
     }
@@ -1140,15 +1142,26 @@ async fn responses_inner(
     };
     let status = resp.status();
     if !status.is_success() {
-        let msg = body_json(resp)
-            .await
-            .and_then(|v| {
-                v.pointer("/error/message")
-                    .and_then(|m| m.as_str())
-                    .map(|s| s.to_string())
-            })
-            .unwrap_or_else(|| "request failed".to_string());
-        return responses_error(status, &msg);
+        let err = body_json(resp).await;
+        let msg = err
+            .as_ref()
+            .and_then(|v| v.pointer("/error/message").and_then(|m| m.as_str()))
+            .unwrap_or("request failed")
+            .to_string();
+        let mut out = responses_error(status, &msg);
+        // Keep the machine-readable code (room_not_found, ...) the chat
+        // line gave, so Responses clients see the same one.
+        if let Some(code) = err
+            .as_ref()
+            .and_then(|v| v.pointer("/error/code").and_then(|c| c.as_str()))
+        {
+            out = (
+                status,
+                Json(json!({"error": {"message": msg, "type": "invalid_request_error", "code": code}})),
+            )
+                .into_response();
+        }
+        return out;
     }
 
     if !stream || !is_sse(&resp) {

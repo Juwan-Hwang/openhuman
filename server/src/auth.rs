@@ -12,7 +12,25 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Json, Response};
 use serde_json::json;
 
+use crate::model::conversation::ConversationType;
+use crate::model::identity::KeyScope;
 use crate::storage::AppState;
+
+// User-visible refusal texts (Chinese first, English after). Every one is
+// returned at once by the middleware: no auth failure ever reaches a
+// handler that could wait on a person's reply.
+pub const MSG_MISSING_KEY: &str =
+    "缺少 API Key，请在请求头里带上 Authorization: Bearer <key>。Missing or invalid Authorization header. Expected: Bearer <key>";
+pub const MSG_INVALID_KEY: &str =
+    "密钥无效，请检查 API Key。The provided API key is not recognized.";
+pub const MSG_KEY_REVOKED: &str =
+    "这个密钥已失效（你可能已被移出群聊，或密钥被撤销）。This key was revoked.";
+pub const MSG_CALLER_REMOVED: &str =
+    "你已被移出这个群聊，密钥已失效。You were removed from this room.";
+pub const MSG_ROOM_NOT_FOUND: &str = "这个群聊不存在或已解散。No such room.";
+pub const MSG_ROOM_SCOPE: &str =
+    "这个密钥不能用于群聊入口，请使用群主发给你的群聊密钥。Room ingress needs a caller-scoped key.";
+pub const MSG_NOT_BOUND: &str = "这个密钥不属于这个群聊。This key is not bound to this room.";
 
 /// Re-export so handlers can use `crate::auth::AuthPrincipal`.
 pub use crate::state::AuthPrincipal;
@@ -42,29 +60,40 @@ pub async fn require_api_key(
         .filter(|h| h.starts_with("Bearer "))
         .map(|h| h[7..].trim().to_string());
     let raw_key_owned = bearer.or(x_api_key);
+    // Anthropic-shaped errors on the Messages line (`/v1/messages`, room
+    // or plain), OpenAI-shaped everywhere else.
+    let anthropic = is_anthropic_path(request.uri().path());
+    let auth_error = |status: StatusCode, code: &str, message: &str| {
+        auth_error_shaped(anthropic, status, code, message)
+    };
     let raw_key = match raw_key_owned.as_deref() {
         Some(k) => k,
-        _ => {
-            return auth_error(
-                StatusCode::UNAUTHORIZED,
-                "missing_api_key",
-                "Missing or invalid Authorization header. Expected: Bearer <key>",
-            )
-        }
+        _ => return auth_error(StatusCode::UNAUTHORIZED, "missing_api_key", MSG_MISSING_KEY),
     };
 
     let principal = state.identity.resolve_principal(raw_key).await;
 
     let principal = match principal {
         Some(p) => p,
-        None => {
-            return auth_error(
-                StatusCode::UNAUTHORIZED,
-                "invalid_api_key",
-                "The provided API key is not recognized.",
-            )
-        }
+        None => return auth_error(StatusCode::UNAUTHORIZED, "invalid_api_key", MSG_INVALID_KEY),
     };
+
+    // A revoked key authenticates nothing, on any route. Say so plainly
+    // (it used to fall through to a misleading wrong_key_scope). A room
+    // caller key revoked while its room still exists means the owner
+    // removed that person.
+    if principal.api_key.scope == KeyScope::Revoked {
+        if let Some(rid) = principal.api_key.room_id.as_deref() {
+            let room_alive = matches!(
+                state.conversation.get(rid).await,
+                Some(c) if c.conversation_type == ConversationType::Group
+            );
+            if room_alive {
+                return auth_error(StatusCode::FORBIDDEN, "caller_removed", MSG_CALLER_REMOVED);
+            }
+        }
+        return auth_error(StatusCode::FORBIDDEN, "key_revoked", MSG_KEY_REVOKED);
+    }
 
     // Which side this route belongs to. The OpenAI-compatible ingress is
     // the caller's; everything else under the protected router (history,
@@ -123,17 +152,13 @@ pub async fn require_api_key(
 
     if let Some(rid) = room_prefix.as_deref() {
         if !principal.api_key.scope.may_call() {
-            return auth_error(
-                StatusCode::FORBIDDEN,
-                "wrong_key_scope",
-                "Room ingress needs a caller-scoped key.",
-            );
+            return auth_error(StatusCode::FORBIDDEN, "wrong_key_scope", MSG_ROOM_SCOPE);
         }
         if principal.api_key.room_id.as_deref() != Some(rid) {
             return auth_error(
                 StatusCode::FORBIDDEN,
                 "key_not_bound_to_room",
-                "This key is not bound to this room.",
+                MSG_NOT_BOUND,
             );
         }
     } else if caller_route && principal.api_key.room_id.is_some() {
@@ -172,19 +197,50 @@ pub async fn require_api_key(
     next.run(request).await
 }
 
-/// Produce an OpenAI-formatted error response.
-fn auth_error(status: StatusCode, code: &str, message: &str) -> Response {
-    (
-        status,
-        Json(json!({
+/// The Anthropic Messages line: `/v1/messages...`, `/v1/v1/messages...`,
+/// and the room forms `/rooms/<id>/v1/messages` (+ `/v1/v1`).
+fn is_anthropic_path(raw_path: &str) -> bool {
+    let tail = match raw_path.strip_prefix("/rooms/") {
+        Some(rest) => match rest.find('/') {
+            Some(i) => &rest[i..],
+            None => return false,
+        },
+        None => raw_path,
+    };
+    let tail = tail.strip_prefix("/v1").unwrap_or(tail);
+    let tail = tail.strip_prefix("/v1").unwrap_or(tail);
+    tail == "/messages" || tail.starts_with("/messages/")
+}
+
+/// An auth refusal, answered immediately and with the connection closed
+/// (a refused client should reconnect fresh, not reuse a socket).
+/// OpenAI shape `{"error":{"code","message","type"}}`; on the Messages
+/// line the Anthropic shape `{"type":"error","error":{"type","message"}}`
+/// (plus the same `code`, which Anthropic clients ignore).
+fn auth_error_shaped(anthropic: bool, status: StatusCode, code: &str, message: &str) -> Response {
+    let body = if anthropic {
+        let kind = match status {
+            StatusCode::UNAUTHORIZED => "authentication_error",
+            StatusCode::FORBIDDEN => "permission_error",
+            StatusCode::NOT_FOUND => "not_found_error",
+            _ => "invalid_request_error",
+        };
+        json!({"type": "error", "error": {"type": kind, "message": message, "code": code}})
+    } else {
+        json!({
             "error": {
                 "message": message,
                 "type": "invalid_request_error",
                 "code": code
             }
-        })),
-    )
-        .into_response()
+        })
+    };
+    let mut resp = (status, Json(body)).into_response();
+    resp.headers_mut().insert(
+        axum::http::header::CONNECTION,
+        axum::http::HeaderValue::from_static("close"),
+    );
+    resp
 }
 
 /// Axum extractor — pulls `AuthPrincipal` from request extensions.
@@ -209,5 +265,22 @@ where
                 }
             })),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_line_is_recognised() {
+        assert!(is_anthropic_path("/v1/messages"));
+        assert!(is_anthropic_path("/v1/v1/messages"));
+        assert!(is_anthropic_path("/v1/messages/count_tokens"));
+        assert!(is_anthropic_path("/rooms/r1/v1/messages"));
+        assert!(is_anthropic_path("/rooms/r1/v1/v1/messages"));
+        assert!(!is_anthropic_path("/rooms/r1/v1/chat/completions"));
+        assert!(!is_anthropic_path("/v1/rooms/r1/messages"));
+        assert!(!is_anthropic_path("/v1/responses"));
     }
 }

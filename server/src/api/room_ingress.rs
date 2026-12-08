@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::Utc;
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use super::openai::{
@@ -29,7 +29,7 @@ use crate::model::identity::ParticipantRef;
 use crate::model::message::Message;
 use crate::openai_compat::{ChatCompletionChunk, ChatCompletionRequest};
 use crate::profile::AgentProfile;
-use crate::rooms::{segmenter, RoomSignal};
+use crate::rooms::{segmenter, RoomSignal, StreamClose};
 use crate::state::AuthPrincipal;
 use crate::storage::AppState;
 
@@ -111,7 +111,13 @@ pub async fn room_chat_completions(
     // The room is the conversation.
     let room = match app.conversation.get(&room_id).await {
         Some(c) if c.conversation_type == ConversationType::Group => c,
-        _ => return err(StatusCode::NOT_FOUND, "room_not_found", "No such room."),
+        _ => {
+            return err(
+                StatusCode::NOT_FOUND,
+                "room_not_found",
+                crate::auth::MSG_ROOM_NOT_FOUND,
+            )
+        }
     };
 
     // §7.1: auxiliary requests (titles, suggestions) are answered locally.
@@ -313,6 +319,10 @@ pub async fn room_chat_completions(
         .await;
 
     let (tx, mut rx) = mpsc::unbounded_channel::<PumpEvent>();
+    // The hub's "you are cut, and why" line into this request (kick, room
+    // deleted). Separate from the pump channel so aborting the pump can
+    // never swallow it.
+    let (kick_tx, mut kick_rx) = oneshot::channel::<StreamClose>();
     let pump_task = {
         let app = app.clone();
         let room_id = room_id.clone();
@@ -344,6 +354,7 @@ pub async fn room_chat_completions(
             &key_id,
             &session_key,
             pump_task.abort_handle(),
+            kick_tx,
             tools,
             declared_tool_specs(&req),
             &principal.agent.name,
@@ -351,10 +362,28 @@ pub async fn room_chat_completions(
         )
         .await;
 
+    // Race: the owner removed this person after auth passed but before the
+    // stream registered, so drop_caller found nothing to cut. Re-check the
+    // key now; a revoked one ends this request at once with the notice.
+    if let Some(p) = app.identity.resolve_principal(&principal.api_key.key).await {
+        if p.api_key.scope == crate::model::identity::KeyScope::Revoked {
+            app.rooms
+                .drop_caller(
+                    &room_id,
+                    &key_id,
+                    StreamClose::CallerRemoved {
+                        room_title: model_name.clone(),
+                    },
+                )
+                .await;
+        }
+    }
+
     if stream_flag {
         let completion_id = format!("chatcmpl-{}", Uuid::now_v7().simple());
         let cid = completion_id.clone();
         let mdl = model_name.clone();
+        let room_id_s = room_id.clone();
         let stream = async_stream::stream! {
             // Lives until the SSE stream ends; only then is the triple's
             // registration released (a superseding request replaces it).
@@ -365,18 +394,52 @@ pub async fn room_chat_completions(
             );
             let mut keepalive = tokio::time::interval(Duration::from_secs(keepalive_secs));
             keepalive.tick().await;
+            let mut kick_live = true;
             loop {
                 let ev = tokio::select! {
+                    // A kick wins over anything else that is ready.
+                    biased;
+                    r = &mut kick_rx, if kick_live => match r {
+                        Ok(reason) => PumpEvent::Closed(reason),
+                        // The hub let go of this stream without a reason
+                        // (superseded or finished): keep going as before.
+                        Err(_) => {
+                            kick_live = false;
+                            continue;
+                        }
+                    },
                     _ = keepalive.tick() => {
                         yield Ok::<SseEvent, std::convert::Infallible>(heartbeat_event(&cid, &mdl));
                         continue;
                     }
                     ev = rx.recv() => match ev {
                         Some(e) => e,
-                        None => break,
+                        // The pump is gone: if the hub said why, say it.
+                        None => match kick_rx.try_recv() {
+                            Ok(reason) => PumpEvent::Closed(reason),
+                            Err(_) => break,
+                        },
                     },
                 };
                 match ev {
+                    PumpEvent::Closed(reason) => {
+                        tracing::info!(room = %room_id_s, code = reason.code(), "room caller stream closed with notice");
+                        let chunk = ChatCompletionChunk::content_delta(&cid, &reason.notice(), &mdl);
+                        yield Ok(SseEvent::default().data(serde_json::to_string(&chunk).unwrap()));
+                        let chunk = ChatCompletionChunk::finish(&cid, &mdl);
+                        yield Ok(SseEvent::default().data(serde_json::to_string(&chunk).unwrap()));
+                        if include_usage {
+                            let usage = crate::openai_compat::Usage {
+                                prompt_tokens: 0,
+                                completion_tokens: 0,
+                                total_tokens: 0,
+                            };
+                            let chunk = ChatCompletionChunk::usage_chunk_with(&cid, usage, &mdl);
+                            yield Ok(SseEvent::default().data(serde_json::to_string(&chunk).unwrap()));
+                        }
+                        yield Ok(SseEvent::default().data("[DONE]"));
+                        break;
+                    }
                     PumpEvent::Text(text) => {
                         for word in text.split_inclusive(char::is_whitespace) {
                             let chunk = ChatCompletionChunk::content_delta(&cid, word, &mdl);
@@ -423,7 +486,7 @@ pub async fn room_chat_completions(
         let mdl = model_name.clone();
         tokio::spawn(async move {
             let _guard = guard;
-            let payload = collect_segment(&mut rx, &mdl).await;
+            let payload = collect_segment(&mut rx, &mut kick_rx, &mdl).await;
             app2.async_reply.complete(&inv, &payload.to_string()).await;
         });
         return (
@@ -441,21 +504,55 @@ pub async fn room_chat_completions(
     }
 
     // Non-streaming: one request = one segment, collected whole (§5.3).
-    let response = collect_segment(&mut rx, &model_name).await;
+    let response = collect_segment(&mut rx, &mut kick_rx, &model_name).await;
     drop(guard);
     Json(response).into_response()
 }
 
 /// Collect one segment's pump events into a whole chat.completion body.
-async fn collect_segment(rx: &mut mpsc::UnboundedReceiver<PumpEvent>, model_name: &str) -> Value {
+/// A kick from the hub ends it at once as a normal completion carrying the
+/// notice, so a non-streaming client reads why instead of hanging.
+async fn collect_segment(
+    rx: &mut mpsc::UnboundedReceiver<PumpEvent>,
+    kick: &mut oneshot::Receiver<StreamClose>,
+    model_name: &str,
+) -> Value {
     let mut text = String::new();
+    let mut kick_live = true;
     loop {
-        let ev = match rx.recv().await {
-            Some(e) => e,
-            None => break json!({"error": {"message": "stream ended"}}),
+        let ev = tokio::select! {
+            biased;
+            r = &mut *kick, if kick_live => match r {
+                Ok(reason) => PumpEvent::Closed(reason),
+                Err(_) => {
+                    kick_live = false;
+                    continue;
+                }
+            },
+            ev = rx.recv() => match ev {
+                Some(e) => e,
+                None => match kick.try_recv() {
+                    Ok(reason) => PumpEvent::Closed(reason),
+                    Err(_) => break json!({"error": {"message": "stream ended"}}),
+                },
+            },
         };
         match ev {
             PumpEvent::Text(t) => text.push_str(&t),
+            PumpEvent::Closed(reason) => {
+                text.push_str(&reason.notice());
+                break json!({
+                    "id": format!("chatcmpl-{}", Uuid::now_v7().simple()),
+                    "object": "chat.completion",
+                    "created": Utc::now().timestamp(),
+                    "model": model_name,
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": text},
+                        "finish_reason": "stop"
+                    }]
+                });
+            }
             PumpEvent::CloseStop => {
                 break json!({
                     "id": format!("chatcmpl-{}", Uuid::now_v7().simple()),
@@ -496,6 +593,9 @@ async fn collect_segment(rx: &mut mpsc::UnboundedReceiver<PumpEvent>, model_name
 /// Events the pump hands to a frontend (SSE or collector).
 enum PumpEvent {
     Text(String),
+    /// Synthesized by the frontends (never sent by the pump): the hub cut
+    /// this request; end it with the notice and a clean stop.
+    Closed(StreamClose),
     CloseStop,
     CloseToolCall {
         id: String,
@@ -806,7 +906,11 @@ pub async fn room_list_models(
             }))
             .into_response()
         }
-        _ => err(StatusCode::NOT_FOUND, "room_not_found", "No such room."),
+        _ => err(
+            StatusCode::NOT_FOUND,
+            "room_not_found",
+            crate::auth::MSG_ROOM_NOT_FOUND,
+        ),
     }
 }
 
@@ -821,7 +925,11 @@ pub async fn room_get_model(
             m["id"] = Value::String(model_id);
             Json(m).into_response()
         }
-        _ => err(StatusCode::NOT_FOUND, "room_not_found", "No such room."),
+        _ => err(
+            StatusCode::NOT_FOUND,
+            "room_not_found",
+            crate::auth::MSG_ROOM_NOT_FOUND,
+        ),
     }
 }
 
