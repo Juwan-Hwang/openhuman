@@ -62,6 +62,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// Whose turn it is, kept for panes opened outside build (the sheet).
   bool _waitingOnMe = false;
 
+  /// The window-wide shortcuts (Ctrl/⌘ + K, B, I, J, /). They listen to the
+  /// keyboard itself rather than to focus: after a click on the stream or
+  /// the details pane nothing inside the shortcut area holds focus, and a
+  /// focus-based binding silently did nothing (Ctrl I "had no effect").
+  late final Map<LogicalKeyboardKey, VoidCallback> _globalKeys = {
+    LogicalKeyboardKey.keyK: _focusSearch,
+    LogicalKeyboardKey.keyB: () => setState(() => _showSidebar = !_showSidebar),
+    LogicalKeyboardKey.keyI: _toggleRuntime,
+    LogicalKeyboardKey.keyJ: () => _step(1, waiting: true),
+    LogicalKeyboardKey.slash: () => showShortcuts(context),
+  };
+
+  bool _onGlobalKey(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted) return false;
+    final kb = HardwareKeyboard.instance;
+    if (!(kb.isControlPressed || kb.isMetaPressed)) return false;
+    if (kb.isAltPressed || kb.isShiftPressed) return false;
+    final action = _globalKeys[e.logicalKey];
+    if (action == null) return false;
+    // A dialog or sheet on top owns the keyboard.
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    action();
+    return true;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onGlobalKey);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onGlobalKey);
+    super.dispose();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -245,21 +282,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           _step(-1),
       const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true): () =>
           _step(1),
-      for (final mod in const [true, false]) ...{
-        SingleActivator(LogicalKeyboardKey.keyK, control: mod, meta: !mod):
-            _focusSearch,
-        SingleActivator(LogicalKeyboardKey.keyB, control: mod, meta: !mod):
-            () => setState(() => _showSidebar = !_showSidebar),
-        SingleActivator(LogicalKeyboardKey.keyI, control: mod, meta: !mod):
-            _toggleRuntime,
-        SingleActivator(
-          LogicalKeyboardKey.keyJ,
-          control: mod,
-          meta: !mod,
-        ): () => _step(1, waiting: true),
-        SingleActivator(LogicalKeyboardKey.slash, control: mod, meta: !mod):
-            () => showShortcuts(context),
-      },
+      // Ctrl/⌘ + K, B, I, J, / live in [_onGlobalKey].
     };
 
     final fit = Fit.of(context);
