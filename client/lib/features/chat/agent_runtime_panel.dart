@@ -127,7 +127,7 @@ class ToolInvocationNotifier
   // A room has no `tool.result` event: the call is posted into the room
   // as a message, and the caller's result comes back as a room message
   // carrying the call id in its metadata (only the room log endpoint
-  // shows metadata). So when an AI speaks in a room with a call still
+  // shows metadata). So when someone speaks from their tool in a room with a call still
   // open, the log is read and the result matched by id.
 
   final Set<String> _scanning = {};

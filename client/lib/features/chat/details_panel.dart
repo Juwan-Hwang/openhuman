@@ -350,7 +350,7 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
     final names = roomMemberNames(room);
     final client = ref.read(openHumanClientProvider);
     final headcount = ref.watch(roomHeadcountProvider(info.id));
-    final ais = roomAis(
+    final callers = roomCallerPeople(
       ref.watch(roomCallersProvider(info.id)).valueOrNull ?? const [],
     );
 
@@ -419,12 +419,12 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
                           )
                       : null,
                 ),
-              // Connected AIs speak here too: listed with the people,
-              // marked as AI.
-              for (final a in ais)
-                _AiRow(
-                  key: ValueKey('member-ai-${a.keyId}'),
-                  ai: a,
+              // People who joined from their own tool (WorkBuddy, Trae …)
+              // are members too: listed with the rest, tagged 工具接入.
+              for (final a in callers)
+                _CallerRow(
+                  key: ValueKey('member-caller-${a.keyId}'),
+                  caller: a,
                 ),
             ],
           ),
@@ -639,23 +639,24 @@ class _MemberRow extends StatelessWidget {
   }
 }
 
-/// A connected AI in the member list.
-class _AiRow extends StatelessWidget {
-  const _AiRow({super.key, required this.ai});
-  final RoomAi ai;
+/// A person who joined from their own tool (WorkBuddy, Trae …) through
+/// the room's Base URL.
+class _CallerRow extends StatelessWidget {
+  const _CallerRow({super.key, required this.caller});
+  final RoomCaller caller;
 
   @override
   Widget build(BuildContext context) {
     final sub = [
-      ai.live ? '在线' : '空闲',
-      if (ai.sessions > 1) '${ai.sessions} 个会话',
-      if (ai.tools > 0) '${ai.tools} 个工具',
+      caller.live ? '在线' : '空闲',
+      if (caller.sessions > 1) '${caller.sessions} 个会话',
+      if (caller.tools > 0) '${caller.tools} 个工具',
     ].join(' · ');
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Sp.x3, vertical: 7),
       child: Row(
         children: [
-          PersonAvatar(name: ai.name, size: Sz.avatarSm),
+          PersonAvatar(name: caller.name, size: Sz.avatarSm),
           const SizedBox(width: Sp.x25),
           Flexible(
             child: Column(
@@ -663,7 +664,7 @@ class _AiRow extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  ai.name,
+                  caller.name,
                   style: Ty.name.copyWith(color: Dk.t1Soft),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -678,7 +679,7 @@ class _AiRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: Sp.x15),
-          Tag('AI', color: Dk.blue, floor: Dk.blueFloor),
+          Tag('工具接入', color: Dk.blue, floor: Dk.blueFloor),
           const Spacer(),
         ],
       ),

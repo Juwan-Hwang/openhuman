@@ -412,7 +412,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }) {
     final caller = activeInfo?.caller;
     final connected = connState == oh.ConnectionState.connected;
-    // One count for the room everywhere: members plus connected AIs.
+    // One count for the room everywhere: members plus people who joined
+    // from their own tool. Everyone is a person.
     final headcount = isGroup && activeConvId != null
         ? ref.watch(roomHeadcountProvider(activeConvId))
         : null;
@@ -484,7 +485,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
         // Caller keys reach *me* one-to-one; in a group this button read
         // as "invite someone into this group", so groups don't show it
-        // (a group's own AI access lives in its settings).
+        // (a group's Base URL access lives in its settings).
         if (!isGroup)
           _Action(
             glyph: Glyph.link,
@@ -789,7 +790,7 @@ class _TopBar extends StatelessWidget {
   /// The person's (or room's) face; null with no conversation open.
   final Widget? avatar;
 
-  /// "经由 Claude Code", "群聊 · 4 人 · 1 个 AI".
+  /// "经由 Claude Code", "群聊 · 5 人".
   final String? via;
 
   /// My own connection, when it needs saying.

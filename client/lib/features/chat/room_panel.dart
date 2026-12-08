@@ -5,7 +5,7 @@
 ///   邀请     mint / copy / revoke invite codes (owner only)
 ///   连接配置  Base URL `/rooms/<id>/v1`, model name, caller key minting
 ///             with a display name — all copyable (owner only)
-///   已连接的 AI  each caller session with its declared tools; the owner
+///   从工具接入的人  each caller session (a person typing in their tool) with its declared tools; the owner
 ///             picks a tool on exactly the session they want, and its card
 ///             opens in the conversation (owner only)
 ///   设置     idle-release seconds + segmentation toggle (owner only)
@@ -248,7 +248,7 @@ class _RoomPanelSheetState extends ConsumerState<_RoomPanelSheet> {
                   ],
                   const Divider(height: 32),
 
-                  // ── 已连接的 AI（工具调用目标，§6.6）──
+                  // ── 从工具接入的人（工具调用目标，§6.6）──
                   _CallersSection(roomId: widget.roomId),
                   const Divider(height: 32),
 
@@ -413,7 +413,7 @@ class _SettingsEditorState extends State<_SettingsEditor> {
   }
 }
 
-/// The AI callers reachable in the room. A tool call runs on the one
+/// People in the room who joined from their own tool. A tool call runs on the one
 /// session the owner picks here — with several callers declaring the same
 /// tool, the server refuses an untargeted call rather than guess whose
 /// machine runs it.
@@ -432,14 +432,14 @@ class _CallersSectionState extends ConsumerState<_CallersSection> {
 
   @override
   Widget build(BuildContext context) {
-    // The same list the header and details pane count AIs from.
+    // The same list the header and details pane count from.
     final callersAsync = ref.watch(roomCallersProvider(widget.roomId));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Text('已连接的工具', style: Ty.label),
+            Text('从工具接入的人', style: Ty.label),
             const Spacer(),
             IconButton(
               icon: const Icon(Icons.refresh, size: 18),
@@ -460,7 +460,7 @@ class _CallersSectionState extends ConsumerState<_CallersSection> {
             final callers = callersAsync.valueOrNull ?? const [];
             if (callers.isEmpty) {
               return Text(
-                '无已连接的工具',
+                '还没有人从工具接入',
                 style: Ty.small,
               );
             }

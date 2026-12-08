@@ -312,8 +312,10 @@ final roomInfoProvider =
 /// composer closes and my unsent messages there read as not sent.
 final removedRoomsProvider = StateProvider<Set<String>>((ref) => const {});
 
-/// The AI callers connected to a room through its Base URL — the same
-/// list the room sheet's 已连接的工具 shows. Empty when unknown.
+/// People who joined a room from their own tool (WorkBuddy, Trae …)
+/// through its Base URL — the list the room sheet shows. Each is a
+/// person typing; the tool is only how their words travel. There is no
+/// AI participant in OpenHuman. Empty when unknown.
 final roomCallersProvider =
     FutureProvider.family<List<Map<String, dynamic>>, String>(
         (ref, roomId) async {
@@ -324,10 +326,10 @@ final roomCallersProvider =
   }
 });
 
-/// One connected AI in a room: a caller key, with however many sessions
-/// (windows) it has open.
-class RoomAi {
-  const RoomAi({
+/// One person who joined from their own tool: a caller key, with however
+/// many windows (sessions) they have open.
+class RoomCaller {
+  const RoomCaller({
     required this.keyId,
     required this.name,
     required this.sessions,
@@ -343,8 +345,8 @@ class RoomAi {
   final int tools;
 }
 
-/// Callers grouped by key: two windows of the same AI count once.
-List<RoomAi> roomAis(List<Map<String, dynamic>> callers) {
+/// Callers grouped by key: one person with two windows counts once.
+List<RoomCaller> roomCallerPeople(List<Map<String, dynamic>> callers) {
   final byKey = <String, List<Map<String, dynamic>>>{};
   for (final c in callers) {
     final key = c['key_id'] as String? ??
@@ -355,7 +357,7 @@ List<RoomAi> roomAis(List<Map<String, dynamic>> callers) {
   }
   return [
     for (final e in byKey.entries)
-      RoomAi(
+      RoomCaller(
         keyId: e.key,
         name: _stripTag(
           e.value.first['display_name'] as String? ?? e.key,
@@ -379,24 +381,24 @@ String _stripTag(String name, String? tag) {
   return name;
 }
 
-/// Who is in a room: people (members) and connected AIs. The one count
+/// Who is in a room: people in the app (members) and people who joined
+/// from their own tool (callers). The one count
 /// the header, the details pane and the sidebar all show.
 class RoomHeadcount {
-  const RoomHeadcount({this.people, this.ais = 0});
+  const RoomHeadcount({this.people, this.callers = 0});
 
   /// Members; null before anything is known.
   final int? people;
 
-  /// Connected AI callers (by key).
-  final int ais;
+  /// People who joined from their own tool (by key).
+  final int callers;
 
-  /// "2 人 · 1 个 AI", "2 人", or null when nothing is known.
+  /// Everyone in the room is a person: members in the app plus people
+  /// who joined from their own tool through the room's Base URL. "3 人",
+  /// or null when nothing is known.
   String? get label {
-    if (people == null && ais == 0) return null;
-    return [
-      if (people != null) '$people 人',
-      if (ais > 0) '$ais 个 AI',
-    ].join(' · ');
+    if (people == null && callers == 0) return null;
+    return '${(people ?? 0) + callers} 人';
   }
 }
 
@@ -411,7 +413,7 @@ final roomHeadcountProvider =
       ref.watch(roomCallersProvider(roomId)).valueOrNull ?? const [];
   return RoomHeadcount(
     people: members ?? listed,
-    ais: roomAis(callers).length,
+    callers: roomCallerPeople(callers).length,
   );
 });
 
@@ -462,7 +464,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
       c.lastFailed = false;
       c.waiting = !mine;
       if (!mine && data.conversationId != active) c.unread++;
-      // An AI speaking in a room may be one that just connected.
+      // Someone speaking from their tool may have just joined.
       if (c.isGroup && data.senderType == 'agent') {
         _refreshCallers(data.conversationId);
       }
