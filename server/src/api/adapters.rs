@@ -825,6 +825,25 @@ pub(crate) fn responses_to_chat(body: &Value) -> Value {
     if let Some(n) = body.get("max_output_tokens") {
         out["max_tokens"] = n.clone();
     }
+    // Structured output: Responses puts it in `text.format`, Chat in
+    // `response_format`. Dropping it lost the caller's output contract
+    // (Codex's thread-title call asks for {"title": ...} this way).
+    if let Some(f) = body.pointer("/text/format") {
+        match f.get("type").and_then(|v| v.as_str()) {
+            Some("json_schema") => {
+                out["response_format"] = json!({
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": f.get("name").cloned().unwrap_or(json!("output")),
+                        "schema": f.get("schema").cloned().unwrap_or(json!({})),
+                        "strict": f.get("strict").cloned().unwrap_or(json!(false)),
+                    }
+                });
+            }
+            Some("json_object") => out["response_format"] = json!({"type": "json_object"}),
+            _ => {}
+        }
+    }
     for k in ["user", "metadata"] {
         if let Some(v) = body.get(k) {
             out[k] = v.clone();
@@ -1365,6 +1384,33 @@ mod tests {
             body.pointer("/messages/0/content/0/source/data")
                 .and_then(|v| v.as_str()),
             Some("AP8B")
+        );
+    }
+
+    #[test]
+    fn responses_text_format_becomes_response_format() {
+        // Codex 0.175's thread-title call (captured 2026-12-09).
+        let chat = responses_to_chat(&json!({
+            "model": "openhuman-human", "stream": true, "tools": [],
+            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text",
+                "text": "Generate a concise, single-line task title of at most 36 characters.\n\nUser prompt:\nAlice, is the staging deploy still waiting on your review?"}]}],
+            "text": {"format": {"type": "json_schema", "strict": true, "name": "codex_output_schema",
+                "schema": {"type": "object", "properties": {"title": {"type": "string", "minLength": 1, "maxLength": 36}},
+                    "required": ["title"], "additionalProperties": false}}}
+        }));
+        assert_eq!(chat["response_format"]["type"], "json_schema");
+        assert_eq!(
+            chat["response_format"]["json_schema"]["name"],
+            "codex_output_schema"
+        );
+        let req: crate::openai_compat::ChatCompletionRequest =
+            serde_json::from_value(chat).unwrap();
+        assert!(crate::api::openai::is_auxiliary_request(&req));
+        assert_eq!(
+            crate::api::auxiliary::answer(&req),
+            crate::api::auxiliary::AuxAnswer::Text(
+                r#"{"title":"Alice, is the staging deploy"}"#.into()
+            )
         );
     }
 
