@@ -10,6 +10,7 @@ import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
 import '../../app/adaptive.dart';
 import '../../app/theme.dart';
+import '../../core/plain_error.dart';
 import '../../core/files_io.dart';
 import '../../core/sdk_provider.dart';
 import '../../core/tasks.dart';
@@ -117,7 +118,7 @@ class _FileLibrarySheetState extends ConsumerState<FileLibrarySheet> {
     try {
       await action();
     } catch (e) {
-      if (mounted) toast(context, '出错了：${oh.errorReason(e)}');
+      if (mounted) toast(context, '出错了：${plainError(e)}');
     } finally {
       if (mounted) setState(() => _busy.remove(id));
     }
@@ -128,7 +129,7 @@ class _FileLibrarySheetState extends ConsumerState<FileLibrarySheet> {
     try {
       return await ref.read(openHumanClientProvider).fileContent(f.id);
     } catch (e) {
-      if (mounted) toast(context, '下载失败：${oh.errorReason(e)}');
+      if (mounted) toast(context, '下载失败：${plainError(e)}');
       return null;
     }
   }
@@ -138,7 +139,7 @@ class _FileLibrarySheetState extends ConsumerState<FileLibrarySheet> {
       final where = await FilesIo.save(f.filename, bytes);
       if (where != null && mounted) toast(context, '已保存');
     } catch (e) {
-      if (mounted) toast(context, '无法保存：${oh.errorReason(e)}');
+      if (mounted) toast(context, '无法保存：${plainError(e)}');
     }
   }
 
@@ -216,7 +217,7 @@ class _FileLibrarySheetState extends ConsumerState<FileLibrarySheet> {
         );
       }
     } catch (e) {
-      if (mounted) toast(context, '无法选择文件：${oh.errorReason(e)}');
+      if (mounted) toast(context, '无法选择文件：${plainError(e)}');
     } finally {
       _choosing = false;
     }
@@ -387,7 +388,7 @@ class _FileLibrarySheetState extends ConsumerState<FileLibrarySheet> {
               error: (e, __) => _Note(
                 icon: Icons.cloud_off_outlined,
                 title: '无法加载文件',
-                subtitle: oh.errorReason(e),
+                subtitle: plainError(e),
                 action: DkButton(
                   label: '重试',
                   glyph: Glyph.retry,

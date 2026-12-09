@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
+import '../../core/plain_error.dart';
 import '../../core/sdk_provider.dart';
 import 'chat_controller.dart';
 import 'tool_form.dart';
@@ -67,7 +68,7 @@ class _RoomPanelSheetState extends ConsumerState<_RoomPanelSheet> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(plainError(e))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -96,7 +97,21 @@ class _RoomPanelSheetState extends ConsumerState<_RoomPanelSheet> {
               child: CircularProgressIndicator(strokeWidth: 1.6, color: Dk.t2),
             ),
           ),
-          error: (e, _) => Center(child: Text('无法加载：$e')),
+          error: (e, _) => Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(plainError(e), style: Ty.small.copyWith(color: Dk.t2)),
+                const SizedBox(height: 12),
+                OutlinedButton(
+                  key: const ValueKey('room-panel-retry'),
+                  onPressed: () =>
+                      ref.invalidate(roomInfoProvider(widget.roomId)),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
+          ),
           data: (room) {
             if (room == null) {
               return const Center(child: Text('不是群聊'));

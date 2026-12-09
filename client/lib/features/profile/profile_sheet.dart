@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
 import '../../app/theme.dart';
+import '../../core/plain_error.dart';
 import '../../core/files_io.dart';
 import '../../core/people.dart';
 import '../../core/profile.dart';
@@ -129,7 +130,7 @@ class _ProfileSheetState extends ConsumerState<ProfileSheet> {
       toast(context, '已保存');
       Navigator.of(context).maybePop();
     } catch (e) {
-      if (mounted) setState(() => _error = '无法保存：${oh.errorReason(e)}');
+      if (mounted) setState(() => _error = '无法保存：${plainError(e)}');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -162,7 +163,7 @@ class _ProfileSheetState extends ConsumerState<ProfileSheet> {
       if (mounted) {
         setState(() => _error = e is StateError
             ? e.message
-            : '无法更新头像：${oh.errorReason(e)}');
+            : '无法更新头像：${plainError(e)}');
       }
     } finally {
       if (mounted) setState(() => _picturing = false);
@@ -178,7 +179,7 @@ class _ProfileSheetState extends ConsumerState<ProfileSheet> {
       await ref.read(myProfileProvider.notifier).removeAvatar();
       if (mounted) toast(context, '已恢复默认头像');
     } catch (e) {
-      if (mounted) setState(() => _error = '无法移除头像：${oh.errorReason(e)}');
+      if (mounted) setState(() => _error = '无法移除头像：${plainError(e)}');
     } finally {
       if (mounted) setState(() => _picturing = false);
     }

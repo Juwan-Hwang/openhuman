@@ -10,6 +10,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
+import '../../core/plain_error.dart';
 import '../../core/sdk_provider.dart';
 import '../../core/tasks.dart';
 import 'file_library.dart' show fileLibraryProvider;
@@ -163,7 +164,7 @@ class FileUploads extends StateNotifier<FileUploadsState> {
       _ref.invalidate(fileLibraryProvider);
     } catch (e) {
       if (!mounted) return;
-      _update(u.key, (x) => x.copyWith(error: oh.errorReason(e)));
+      _update(u.key, (x) => x.copyWith(error: plainError(e)));
     }
   }
 }

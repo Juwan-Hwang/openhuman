@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/theme.dart';
+import '../../core/plain_error.dart';
 import '../../core/sdk_provider.dart';
 import '../profile/profile_sheet.dart';
 import '../../widgets/avatar.dart';
@@ -563,8 +564,7 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
   }
 }
 
-String _plain(Object e) =>
-    e.toString().replaceFirst(RegExp(r'^[A-Za-z]*(Error|Exception):\s*'), '');
+String _plain(Object e) => plainError(e);
 
 Future<bool> _confirm(
   BuildContext context, {
