@@ -225,6 +225,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final t = next.valueOrNull;
       if (t != null) toast(context, t);
     });
+    // The owner dissolved a room I am in: said once, in their words.
+    ref.listen(roomDissolvedNoticeProvider, (_, next) {
+      final t = next.valueOrNull;
+      if (t != null) toast(context, t);
+    });
     final messages = ref.watch(chatControllerProvider);
     final connState = ref.watch(connectionStateProvider).valueOrNull ??
         oh.ConnectionState.idle;
@@ -266,8 +271,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ref.watch(roomOwnershipProvider(activeConvId));
     final showOwnerControls = !isGroup || isRoomOwner;
 
+    final dissolved = activeConvId != null &&
+        ref.watch(
+          dissolvedRoomsProvider.select((d) => d.containsKey(activeConvId)),
+        );
+    // Nothing is owed in a room that no longer exists; nor is a line
+    // from the app itself something to answer.
     final waitingOnMe = !_turnEnded &&
+        !dissolved &&
         messages.isNotEmpty &&
+        messages.first is! types.SystemMessage &&
         messages.first.author.id != humanUser.id;
     _waitingOnMe = waitingOnMe;
     final openTask = _openFileTask(messages, humanUser.id);
@@ -445,6 +458,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final removedFromRoom = isGroup &&
         activeConvId != null &&
         ref.watch(removedRoomsProvider).contains(activeConvId);
+    final dissolvedRoom = activeConvId != null &&
+        ref.watch(
+          dissolvedRoomsProvider.select((d) => d.containsKey(activeConvId)),
+        );
     // Who joined from their own tool, by the session tag their messages
     // carry: their name is the room key's display name.
     final joinerNames = <String, String>{
@@ -568,7 +585,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         waitingOnMe: waitingOnMe,
                         // Sending again into a room that dropped me
                         // fails the same way.
-                        onRetry: removedFromRoom
+                        onRetry: removedFromRoom || dissolvedRoom
                             ? null
                             : ref.read(chatControllerProvider.notifier).retry,
                       ),
@@ -578,7 +595,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       // leaks into someone else's chat.
                       key: ValueKey('composer-$activeConvId'),
                       enabled: true,
-                      closed: removedFromRoom ? '你已不在此群聊中，无法发送消息' : null,
+                      closed: dissolvedRoom
+                          ? '群聊已解散'
+                          : removedFromRoom
+                              ? '你已不在此群聊中，无法发送消息'
+                              : null,
                       ended: _turnEnded,
                       onSend: sendText,
                       // Nothing to end before anyone has written, and
@@ -594,9 +615,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       to: isGroup ? null : caller?.name,
                       waitingOnMe: waitingOnMe,
                       offline: !connected,
-                      fileTypes: openTask?.$2.acceptExtensions,
+                      // Files go any time; an open task that asked for
+                      // certain kinds narrows the picker to those and
+                      // takes them as its answer.
+                      fileTypes: openTask?.$2.acceptExtensions ?? const [],
                       onSendFiles: openTask == null
-                          ? null
+                          ? _sendPlainFiles
                           : (text, files) => _sendFiles(
                                 openTask.$1,
                                 openTask.$2,
@@ -745,6 +769,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (!mounted) return;
     if (out.state == TaskState.open && out.note != null) {
       toast(context, out.note!);
+    }
+  }
+
+  /// Words and files from the composer, outside any task.
+  Future<void> _sendPlainFiles(String text, List<OutgoingFile> files) async {
+    if (_turnEnded) ref.read(chatControllerProvider.notifier).reopenTurn();
+    final ok = await ref
+        .read(chatControllerProvider.notifier)
+        .sendWithFiles(text, files);
+    if (!ok && mounted && ref.read(activeConversationIdProvider) == null) {
+      toast(context, '未选择对话');
     }
   }
 

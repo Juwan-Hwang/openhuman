@@ -3,6 +3,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
+
 /// The `tool.invoke` a room message carries (the server posts the owner's
 /// call into the room as this JSON), or null.
 ({String invocationId, String toolId, dynamic input})? roomToolCallOf(
@@ -22,7 +24,21 @@ import 'dart:convert';
 }
 
 /// A room message's text as a row preview: a tool call reads as one.
-String roomPreview(String text) {
+///
+/// Files (attached, or named by `[文件] …` lines) read as `[文件] 名称`
+/// after the words, never as a raw download link.
+String roomPreview(String text, {List<oh.FileAttachment> files = const []}) {
   final call = roomToolCallOf(text);
-  return call == null ? text : '[调用工具] ${call.toolId}';
+  if (call != null) return '[调用工具] ${call.toolId}';
+  final (words, lined) = oh.parseFileLines(text);
+  final all = [
+    ...files,
+    for (final f in lined)
+      if (!files.any((x) => x.fileId == f.fileId)) f,
+  ];
+  if (all.isEmpty) return text;
+  final tag = all.length == 1
+      ? '[文件] ${all.first.filename}'
+      : '[文件] ${all.first.filename} 等 ${all.length} 个';
+  return words.isEmpty ? tag : '$words $tag';
 }

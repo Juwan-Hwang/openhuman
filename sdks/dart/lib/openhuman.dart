@@ -19,6 +19,7 @@ library openhuman;
 // auth.dart is a Phase 2 stub — not exported until implemented.
 // export 'src/auth.dart';
 
+export 'src/attachments.dart';
 export 'src/client.dart';
 export 'src/history.dart';
 export 'src/connection.dart';

@@ -107,6 +107,88 @@ class FakeClient extends oh.OpenHumanClient {
   @override
   Future<void> endTurn(String conversationId) async {}
 
+  /// `room.dissolved` events a test pushes.
+  final dissolutions = StreamController<oh.RoomDissolved>.broadcast();
+  @override
+  Stream<oh.RoomDissolved> get roomDissolutions => dissolutions.stream;
+
+  /// What went to `POST /v1/rooms/:id/messages`: (room, text, file ids).
+  final roomPosts = <(String, String, List<String>)>[];
+
+  /// The next room post is refused with this server code.
+  String? refuseRoomPost;
+
+  @override
+  Future<Map<String, dynamic>> postRoomMessage(
+    String roomId, {
+    String text = '',
+    List<String> fileIds = const [],
+  }) async {
+    roomPosts.add((roomId, text, List.of(fileIds)));
+    final code = refuseRoomPost;
+    if (code != null) {
+      refuseRoomPost = null;
+      throw HttpException(
+        'POST /v1/rooms/$roomId/messages failed with 403: '
+        '{"error":{"code":"$code","message":"refused"}}',
+      );
+    }
+    return {
+      'id': 'msg_room_${roomPosts.length}',
+      'room_seq': roomPosts.length,
+      'text': text,
+      'metadata': {
+        'attachments': [
+          for (final id in fileIds)
+            {'file_id': id, 'filename': id, 'size_bytes': 1},
+        ],
+      },
+    };
+  }
+
+  /// Rooms and chats in my trash.
+  List<oh.HistoryConversation> trash = const [];
+  @override
+  Future<List<oh.HistoryConversation>> fetchTrash({int limit = 50}) async =>
+      trash;
+
+  /// What went to `POST /v1/seat/reply`: (conversation, text, file ids).
+  final replies = <(String, String, List<String>)>[];
+
+  @override
+  Future<oh.AnswerResult> answer(
+    String conversationId, {
+    String text = '',
+    List<oh.ReplyAttachment> attachments = const [],
+    bool endTurn = true,
+    String? invocationId,
+    List<String> fileIds = const [],
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    replies.add((conversationId, text, List.of(fileIds)));
+    return const oh.AnswerResult(ok: true, live: true);
+  }
+
+  /// Uploads through `POST /v1/files`, by name, in order.
+  final uploaded = <String>[];
+  @override
+  Future<oh.StoredFileInfo> uploadFile(
+    String filename,
+    Uint8List bytes, {
+    String purpose = 'user_data',
+    String? mime,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    uploaded.add(filename);
+    onProgress?.call(bytes.length, bytes.length);
+    return oh.StoredFileInfo(
+      id: 'file-up${uploaded.length.toString().padLeft(8, '0')}',
+      filename: filename,
+      bytes: bytes.length,
+      mime: mime,
+    );
+  }
+
   DateTime _ago(Duration d) => now.subtract(d);
 
   @override

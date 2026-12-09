@@ -23,6 +23,40 @@ class FilesIo {
   static Future<OpenOutcome> Function(String name, Uint8List bytes,
       {String? mime}) open = _open;
 
+  /// Reads a file stored on the server (`/v1/files/<id>/content`) with
+  /// my own key. Set by the chat once the client exists; null before.
+  static Future<Uint8List> Function(String fileId)? fetchStored;
+
+  /// Stored files already read, so a picture is fetched once.
+  static final Map<String, Uint8List> _stored = {};
+  static final Map<String, Future<Uint8List?>> _storedPending = {};
+
+  /// The bytes of stored file [fileId] (cached), or null when it cannot be
+  /// read (no client yet, gone, not mine to read).
+  static Future<Uint8List?> stored(String fileId) {
+    final hit = _stored[fileId];
+    if (hit != null) return Future.value(hit);
+    final fetch = fetchStored;
+    if (fetch == null) return Future.value(null);
+    return _storedPending[fileId] ??= () async {
+      try {
+        final b = await fetch(fileId);
+        _stored[fileId] = b;
+        return b;
+      } catch (_) {
+        return null;
+      } finally {
+        _storedPending.remove(fileId);
+      }
+    }();
+  }
+
+  /// Forget cached stored files (tests).
+  static void clearStored() {
+    _stored.clear();
+    _storedPending.clear();
+  }
+
   static Future<List<OutgoingFile>> _pick(List<String> extensions) async {
     final groups = extensions.isEmpty
         ? const <XTypeGroup>[]
@@ -74,8 +108,22 @@ XTypeGroup typeGroupFor(List<String> extensions) {
   );
 }
 
+/// The scheme of an attachment that lives on the server as a stored file:
+/// `ohfile:<file-id>`, read through `/v1/files/<id>/content` with my key.
+const String kStoredFileScheme = 'ohfile:';
+
+/// The attachment URI for stored file [fileId].
+String storedFileUri(String fileId) => '$kStoredFileScheme$fileId';
+
+/// The stored file id behind [uri], or null when it is not one.
+String? storedFileIdOf(String uri) => uri.startsWith(kStoredFileScheme)
+    ? uri.substring(kStoredFileScheme.length)
+    : null;
+
 /// The bytes behind an attachment URI.
 Future<Uint8List?> bytesOf(String uri) async {
+  final stored = storedFileIdOf(uri);
+  if (stored != null) return FilesIo.stored(stored);
   final d = decodeDataUrl(uri);
   if (d != null) return Uint8List.fromList(d.$2);
   if (!uri.startsWith('http://') && !uri.startsWith('https://')) return null;

@@ -99,6 +99,10 @@ class _FakeClient extends oh.OpenHumanClient {
     _messagesController.add(data);
   }
 
+  final dissolutions = StreamController<oh.RoomDissolved>.broadcast();
+  @override
+  Stream<oh.RoomDissolved> get roomDissolutions => dissolutions.stream;
+
   final ended = <String>[];
 
   @override
@@ -111,6 +115,7 @@ class _FakeClient extends oh.OpenHumanClient {
     _replyAcksController.close();
     _rawEventsController.close();
     _capabilityUpdatesController.close();
+    dissolutions.close();
   }
 }
 
@@ -297,6 +302,34 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(TaskCard), findsOneWidget);
       expect(find.textContaining('生成图片'), findsWidgets);
+    });
+
+    testWidgets('a dissolved room says so and the composer closes',
+        (tester) async {
+      await pumpChatScreen(tester);
+      fakeClient.injectMessage(const oh.MessageReceivedData(
+        conversationId: 'cnv_test',
+        messageId: 'msg_001',
+        senderId: 'agt_zhou',
+        senderType: 'agent',
+        senderName: '周子航',
+        text: '大家看下方案',
+      ));
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
+      fakeClient.dissolutions.add(const oh.RoomDissolved(
+        roomId: 'cnv_test',
+        roomTitle: '方案评审',
+        byId: 'hum_owner',
+        notice: '群主已解散群聊「方案评审」',
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      // In the timeline, and said once as a toast.
+      expect(find.byKey(const ValueKey('stream-system-line')), findsOneWidget);
+      expect(find.text('群主已解散群聊「方案评审」'), findsNWidgets(2));
+      expect(find.text('群聊已解散'), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
     });
 
     testWidgets('a failed send says why and retries', (tester) async {

@@ -11,6 +11,7 @@ void main() {
       'target_required',
       'queued',
       'serialize_failed',
+      'bad_attachment',
       'something_new',
     ]) {
       final t = serverNotice(code, 'English detail');

@@ -43,12 +43,15 @@ class _FakeClient extends oh.OpenHumanClient {
 
   @override
   Future<List<oh.HistoryConversation>> fetchTrash({int limit = 50}) async {
-    fetchCount++;
+    // Counted apart: the list also reads the trash (so a hidden room is
+    // not brought back by a message), which is not a list fetch.
+    trashCount++;
     if (error != null) throw error!;
     return trashed ?? const [];
   }
 
   int fetchCount = 0;
+  int trashCount = 0;
 
   @override
   Future<List<oh.HistoryConversation>> fetchConversations({

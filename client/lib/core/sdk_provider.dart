@@ -282,6 +282,10 @@ final roomInfoProvider =
     (s) => s.entries.any((c) => c.id == roomId && c.isGroup),
   ));
   if (!isGroup) return null;
+  // Dissolved: there is nothing left to fetch (and a 404 must not retry).
+  if (ref.watch(dissolvedRoomsProvider.select((d) => d.containsKey(roomId)))) {
+    return null;
+  }
   final client = ref.read(openHumanClientProvider);
   // Someone joined or left: fetch the member list again.
   final sub = client.rawEvents
@@ -316,6 +320,23 @@ final roomInfoProvider =
 /// Rooms I am no longer in (kicked, or I left on another device). The
 /// composer closes and my unsent messages there read as not sent.
 final removedRoomsProvider = StateProvider<Set<String>>((ref) => const {});
+
+/// Rooms the owner dissolved while I was in them (`room.dissolved`), with
+/// what to tell me ("群主已解散群聊「work」"). The composer closes with
+/// 群聊已解散; the row leaves the list once I am not looking at it.
+final dissolvedRoomsProvider =
+    StateProvider<Map<String, String>>((ref) => const {});
+
+/// Each `room.dissolved` I should be told about, in words: not the ones
+/// I dissolved myself (my own screen already said so).
+final roomDissolvedNoticeProvider =
+    StreamProvider.autoDispose<String>((ref) {
+  final client = ref.watch(openHumanClientProvider);
+  return client.roomDissolutions.where((d) {
+    final me = ref.read(currentHumanProvider)?.id ?? client.currentHuman?.id;
+    return d.byId == null || d.byId != me;
+  }).map((d) => d.notice);
+});
 
 /// People who joined a room from their own tool (WorkBuddy, Trae …)
 /// through its Base URL — the list the room sheet shows. Each is a
@@ -478,19 +499,30 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     final client = _ref.read(openHumanClientProvider);
 
     _msgSub = client.messages.listen((data) {
+      final files = _files.remove(data.messageId) ?? const [];
       final entries = state.entries;
       final me = _ref.read(currentHumanProvider)?.id ?? client.currentHuman?.id;
       final mine = data.senderId == me;
       final active = _ref.read(activeConversationIdProvider);
       final existing =
           entries.where((c) => c.id == data.conversationId).firstOrNull;
+      // A room I put in my trash stays there: it still gets messages (I
+      // am still a member), but they must not bring it back. Nor does a
+      // dissolved room come back.
+      if (existing == null &&
+          (isHidden(data.conversationId) ||
+              _ref.read(dissolvedRoomsProvider).containsKey(
+                    data.conversationId,
+                  ))) {
+        return;
+      }
       final c = existing ??
           ConversationInfo(
             id: data.conversationId,
             agentId: data.senderId,
             agentName: data.senderName ?? data.senderId,
           );
-      c.lastMessage = roomPreview(data.text);
+      c.lastMessage = roomPreview(data.text, files: files);
       c.lastMessageTime = DateTime.now();
       c.lastFromMe = mine;
       c.lastFailed = false;
@@ -520,6 +552,10 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
         return;
       }
       if (e.eventType != 'message.received') return;
+      // Files ride on the raw event; the typed one (next) reads them.
+      final files = oh.attachmentsIn(e.data);
+      final mid = e.data['message_id'];
+      if (files.isNotEmpty && mid is String) _files[mid] = files;
       final r = e.data['request'];
       if (r is! Map<String, dynamic>) return;
       final hit =
@@ -529,6 +565,13 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
       hit.origin = r['origin'] as String? ?? hit.origin;
       hit.client = r['client'] as String? ?? hit.client;
       state = state.copyWith(entries: [...state.entries]);
+    });
+
+    _dissolvedSub = client.roomDissolutions.listen(_onDissolved);
+    // Leaving a dissolved room I was looking at takes its row away.
+    _activeSub = _ref.listen<String?>(activeConversationIdProvider, (prev, next) {
+      if (prev == null || prev == next) return;
+      if (_ref.read(dissolvedRoomsProvider).containsKey(prev)) _drop(prev);
     });
 
     // Live events alone start the list empty — the past has to be asked
@@ -546,6 +589,53 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
 
   final Ref _ref;
   late final StreamSubscription _msgSub;
+  late final StreamSubscription _dissolvedSub;
+  ProviderSubscription<String?>? _activeSub;
+
+  /// Files of a message seen on its raw event, by message id.
+  final Map<String, List<oh.FileAttachment>> _files = {};
+
+  /// Conversations in my trash (rooms hidden for me alone): a message in
+  /// one does not put it back in the list.
+  final Set<String> _hidden = {};
+
+  /// Whether [id] is in my trash.
+  bool isHidden(String id) => _hidden.contains(id);
+
+  /// What the trash holds right now (it was just loaded).
+  void noteTrash(Iterable<String> ids) {
+    _hidden
+      ..clear()
+      ..addAll(ids);
+  }
+
+  /// `room.dissolved`: the owner dissolved a room I was in. Said once;
+  /// the trailing `room.member_left` changes nothing more.
+  void _onDissolved(oh.RoomDissolved d) {
+    final id = d.roomId;
+    if (id.isEmpty) return;
+    final dissolved = _ref.read(dissolvedRoomsProvider);
+    if (!dissolved.containsKey(id)) {
+      _ref.read(dissolvedRoomsProvider.notifier).state = {
+        ...dissolved,
+        id: d.notice,
+      };
+    }
+    _hidden.remove(id);
+    // Gone from the trash too: the room no longer exists.
+    final trash = _ref.read(trashListProvider.notifier);
+    trash.forget(id);
+    // Open right now: it stays (marked) until I look elsewhere.
+    if (_ref.read(activeConversationIdProvider) != id) _drop(id);
+  }
+
+  /// Take a row out of the list.
+  void _drop(String id) {
+    if (!state.entries.any((c) => c.id == id)) return;
+    state = state.copyWith(
+      entries: state.entries.where((c) => c.id != id).toList(),
+    );
+  }
 
   /// When each room's caller list was last asked for.
   final Map<String, DateTime> _callersAt = {};
@@ -566,6 +656,9 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
   /// then the member list is fetched again for the exact figure.
   void _onMemberEvent(oh.OpenHumanEvent e) {
     final roomId = e.conversationId;
+    // The owner leaving a dissolved room is the dissolution itself,
+    // already told by `room.dissolved`.
+    if (_ref.read(dissolvedRoomsProvider).containsKey(roomId)) return;
     final who = e.data['participant_id'] as String?;
     final me = _ref.read(currentHumanProvider)?.id ??
         _ref.read(openHumanClientProvider).currentHuman?.id;
@@ -641,7 +734,15 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
 
     try {
       final client = _ref.read(openHumanClientProvider);
+      // What is in my trash, so a message in a hidden room does not bring
+      // it back. Best effort: the list does not wait on it failing.
+      final trashed = client
+          .fetchTrash(limit: 200)
+          .then((t) => [for (final c in t) c.id])
+          .catchError((Object _) => const <String>[]);
       final conversations = await client.fetchConversations();
+      if (!mounted) return;
+      _hidden.addAll(await trashed);
       if (!mounted) return;
 
       final existing = {for (final c in state.entries) c.id: c};
@@ -881,6 +982,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
 
   /// Put a conversation back into the list, newest first.
   void add(ConversationInfo conversation) {
+    _hidden.remove(conversation.id);
     if (state.entries.any((c) => c.id == conversation.id)) return;
     state = state.copyWith(entries: [conversation, ...state.entries]);
   }
@@ -890,6 +992,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     final client = _ref.read(openHumanClientProvider);
     final ok = await client.deleteConversation(conversationId);
     if (!ok || !mounted) return false;
+    _hidden.add(conversationId);
 
     state = state.copyWith(
       entries: state.entries.where((c) => c.id != conversationId).toList(),
@@ -911,6 +1014,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
         if (results[i]) list[i],
     };
     if (!mounted) return gone.length;
+    _hidden.addAll(gone);
     if (gone.isNotEmpty) {
       state = state.copyWith(
         entries: state.entries.where((c) => !gone.contains(c.id)).toList(),
@@ -928,6 +1032,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
         .restoreConversation(conversation.id)
         .catchError((_) => false);
     if (!ok || !mounted) return false;
+    _hidden.remove(conversation.id);
     if (state.entries.any((c) => c.id == conversation.id)) return true;
     final entries = [...state.entries];
     entries.insert((at ?? 0).clamp(0, entries.length), conversation);
@@ -955,6 +1060,8 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     _msgSub.cancel();
     _connSub.cancel();
     _rawSub.cancel();
+    _dissolvedSub.cancel();
+    _activeSub?.close();
     super.dispose();
   }
 }
@@ -1077,6 +1184,9 @@ class TrashListNotifier extends StateNotifier<TrashListState> {
         ],
         status: ConversationListStatus.ready,
       );
+      _ref
+          .read(conversationListProvider.notifier)
+          .noteTrash(state.entries.map((c) => c.id));
     } catch (e) {
       debugPrint('[Trash] load failed: $e');
       state = state.copyWith(
@@ -1092,6 +1202,14 @@ class TrashListNotifier extends StateNotifier<TrashListState> {
   Future<void> loadIfNeeded() async {
     if (state.status == ConversationListStatus.ready) return;
     await refresh();
+  }
+
+  /// Drop a row the server no longer has (a dissolved room).
+  void forget(String id) {
+    if (!state.entries.any((c) => c.id == id)) return;
+    state = state.copyWith(
+      entries: state.entries.where((c) => c.id != id).toList(),
+    );
   }
 
   Future<bool> restore(String conversationId) async {
@@ -1216,8 +1334,9 @@ class TrashListNotifier extends StateNotifier<TrashListState> {
   /// caller key, which is why deleting a room from the trash used to do
   /// nothing.
   ///
-  /// Trashing is a flag on the room itself, so a member who leaves puts
-  /// the room back first; otherwise it stays hidden for everyone else.
+  /// Trash is per member now (hidden for me alone), so leaving no longer
+  /// affects anyone else; a member still takes it out of their own trash
+  /// first, so rejoining later does not find it hidden.
   Future<bool> removeTrashedRoom(
     String roomId,
     TrashedRoomRemoval how, {
@@ -1291,6 +1410,8 @@ String? serverNotice(String code, String message) {
       return '将在对方下次发送消息时送达';
     case 'serialize_failed':
       return '服务器错误';
+    case 'bad_attachment':
+      return '文件无法发送：文件不存在、已过期，或一次超过 10 个';
     default:
       return '操作未完成';
   }

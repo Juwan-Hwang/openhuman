@@ -20,6 +20,12 @@
 ///   `POST /v1/seat/reply`, which takes the files and checks the answer
 ///   against the task the way the endpoint will; a refusal comes back
 ///   with its reason.
+/// * **Files** (any time, in a 1:1 chat or a room) are uploaded to
+///   `/v1/files` first, then sent by id: into a room with
+///   `POST /v1/rooms/:id/messages`, in a 1:1 chat with
+///   `POST /v1/seat/reply` (`file_ids`). They show at once with upload
+///   progress; a send that fails stays marked with a retry that reuses
+///   the files already uploaded.
 /// * **Ending the turn** (`end.turn`) tells the other person's tool that
 ///   I am done for now, so their window stops waiting.
 library;
@@ -32,6 +38,7 @@ import 'package:flutter_chat_types/flutter_chat_types.dart' as types;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
+import '../../core/files_io.dart';
 import '../../core/sdk_provider.dart';
 import '../../core/tasks.dart';
 import '../../core/room_tools.dart';
@@ -74,6 +81,7 @@ class ChatController extends StateNotifier<List<types.Message>> {
   StreamSubscription<oh.OpenHumanEvent>? _rawEventSub;
   StreamSubscription<oh.ConnectionState>? _connSub;
   StreamSubscription<oh.AsyncInvocationCreatedData>? _asyncSub;
+  StreamSubscription<oh.RoomDissolved>? _dissolvedSub;
   ProviderSubscription<String?>? _activeConvSub;
 
   bool _historyLoaded = false;
@@ -88,6 +96,10 @@ class ChatController extends StateNotifier<List<types.Message>> {
   /// dispatched before the typed one, so the typed handler finds it here.
   final Map<String, Map<String, dynamic>> _requests = {};
 
+  /// Files a message carries, seen on its raw event, by message id (the
+  /// typed event does not carry them).
+  final Map<String, List<oh.FileAttachment>> _rawFiles = {};
+
   /// A non-streaming request that went async leaves an invocation id; the
   /// reply must carry it to reach the parked caller.
   final Map<String, String> _invocations = {};
@@ -96,12 +108,15 @@ class ChatController extends StateNotifier<List<types.Message>> {
     final client = _ref.read(openHumanClientProvider);
     final me = client.currentHuman ?? _ref.read(currentHumanProvider);
     if (me != null) _humanUser = humanSessionToUser(me);
+    // Stored files in the timeline are read with my own key.
+    FilesIo.fetchStored = client.fileContent;
 
     _messageSub = client.messages.listen(_onMessageReceived);
     _rawEventSub = client.rawEvents.listen(_onRawEvent);
     _asyncSub = client.asyncInvocations.listen(
       (a) => _invocations[a.conversationId] = a.invocationId,
     );
+    _dissolvedSub = client.roomDissolutions.listen(_onDissolved);
 
     _activeConvSub = _ref.listen<String?>(
       activeConversationIdProvider,
@@ -207,6 +222,8 @@ class ChatController extends StateNotifier<List<types.Message>> {
         final r = event.data['request'];
         final id = event.data['message_id'];
         if (r is Map<String, dynamic> && id is String) _requests[id] = r;
+        final files = oh.attachmentsIn(event.data);
+        if (files.isNotEmpty && id is String) _rawFiles[id] = files;
       case 'reply.delivered':
         _onReplyDelivered(
           event.conversationId,
@@ -251,12 +268,36 @@ class ChatController extends StateNotifier<List<types.Message>> {
     _ref.read(conversationListProvider.notifier).markRemoved(conversationId);
   }
 
+  /// The owner dissolved a room: if I have it open (or loaded), say so
+  /// in its timeline, once.
+  void _onDissolved(oh.RoomDissolved d) {
+    final id = d.roomId;
+    if (id.isEmpty) return;
+    final bucket = _byConversation[id];
+    final open = _ref.read(activeConversationIdProvider) == id;
+    if (bucket == null && !open) return;
+    final b = bucket ?? (_byConversation[id] = []);
+    final mid = 'dissolved_$id';
+    if (b.any((m) => m.id == mid)) return;
+    b.insert(
+      0,
+      types.SystemMessage(
+        id: mid,
+        text: d.notice,
+        createdAt: (d.dissolvedAt ?? DateTime.now()).millisecondsSinceEpoch,
+      ),
+    );
+    _publish(id);
+  }
+
   void _onMessageReceived(oh.MessageReceivedData data) {
+    final files = _rawFiles.remove(data.messageId) ?? const [];
     final messages = messageReceivedToMessages(
       data,
       eventTimestamp: DateTime.now(),
       humanUser: _humanUser,
       request: _requests.remove(data.messageId),
+      files: files,
     );
     final bucket = _byConversation.putIfAbsent(data.conversationId, () => []);
     if (bucket.any(
@@ -266,7 +307,7 @@ class ChatController extends StateNotifier<List<types.Message>> {
     }
 
     final mine = data.senderId == _humanUser.id;
-    if (mine && _adoptEcho(bucket, data)) {
+    if (mine && _adoptEcho(bucket, data, files)) {
       // My answer, already on screen: it stays as drawn, now confirmed.
       _publish(data.conversationId);
       return;
@@ -308,15 +349,24 @@ class ChatController extends StateNotifier<List<types.Message>> {
     _publish(data.conversationId);
   }
 
-  /// The server's copy of an answer I sent (its files come back as file
-  /// ids or links): mark the bubbles already showing it as delivered
-  /// instead of drawing it a second time. Returns whether it was one.
-  bool _adoptEcho(List<types.Message> bucket, oh.MessageReceivedData data) {
-    final words = data.text
+  /// The server's copy of an answer or files I sent (its files come back
+  /// as attachments, `[文件]` lines, file ids or links): mark the bubbles
+  /// already showing it as delivered instead of drawing it a second
+  /// time. Returns whether it was one.
+  bool _adoptEcho(
+    List<types.Message> bucket,
+    oh.MessageReceivedData data, [
+    List<oh.FileAttachment> attached = const [],
+  ]) {
+    final (lined, named) = oh.parseFileLines(data.text);
+    final words = lined
         .replaceAll(_fileId, '')
         .replaceAll('[图片]', '')
         .trim();
-    final hasFiles = data.images.isNotEmpty || _fileId.hasMatch(data.text);
+    final hasFiles = data.images.isNotEmpty ||
+        attached.isNotEmpty ||
+        named.isNotEmpty ||
+        _fileId.hasMatch(data.text);
     final seen = <String>{};
     // Oldest first: echoes come back in the order the answers went.
     for (final m in bucket.reversed) {
@@ -344,6 +394,7 @@ class ChatController extends StateNotifier<List<types.Message>> {
         );
       }
       _answers.remove(g);
+      _fileJobs.remove(g);
       return true;
     }
     return false;
@@ -786,8 +837,239 @@ class ChatController extends StateNotifier<List<types.Message>> {
     }
   }
 
+  /// Files (with words) on their way or that failed, by answer group.
+  final Map<String, _FileJob> _fileJobs = {};
+
+  /// File sends in flight, by group: a retry waits for the try running.
+  final Set<String> _fileSending = {};
+
+  /// Send [files] (with [text], which may be empty) into the open
+  /// conversation, at any time: uploaded first, then sent by id. Shows at
+  /// once with upload progress; a send that fails stays marked with a
+  /// retry. Completes with whether it went out.
+  Future<bool> sendWithFiles(String text, List<OutgoingFile> files) async {
+    if (files.isEmpty) return sendReply(text);
+    final conversationId = _conversationForSend();
+    if (conversationId == null) return false;
+    if (_ref.read(removedRoomsProvider).contains(conversationId) ||
+        _ref.read(dissolvedRoomsProvider).containsKey(conversationId)) {
+      return false;
+    }
+    final body = text.trim();
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final group = 'files_$stamp';
+    final bucket = _byConversation.putIfAbsent(conversationId, () => []);
+    final ids = <String>[];
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final meta = {kAnswerGroup: group};
+    for (var i = 0; i < files.length; i++) {
+      final f = files[i];
+      final mime = f.mime ?? mimeForName(f.name);
+      final uri = 'data:$mime;base64,${base64Encode(f.bytes)}';
+      final id = 'outgoing_${stamp}_f$i';
+      ids.add(id);
+      bucket.insert(
+        0,
+        mediaOf(mime: mime, name: f.name) == AnswerMedia.image
+            ? types.ImageMessage(
+                author: _humanUser,
+                createdAt: now,
+                id: id,
+                uri: uri,
+                name: f.name,
+                size: f.bytes.length,
+                status: types.Status.sending,
+                metadata: {...meta},
+              )
+            : types.FileMessage(
+                author: _humanUser,
+                createdAt: now,
+                id: id,
+                uri: uri,
+                name: f.name,
+                mimeType: mime,
+                size: f.bytes.length,
+                status: types.Status.sending,
+                metadata: {...meta},
+              ),
+      );
+    }
+    if (body.isNotEmpty) {
+      final id = 'outgoing_${stamp}_t';
+      ids.add(id);
+      final m = buildOutgoingTextMessage(
+        text: body,
+        humanUser: _humanUser,
+        messageId: id,
+      );
+      bucket.insert(0, m.copyWith(metadata: {...meta}));
+    }
+    final job = _FileJob(
+      group: group,
+      conversationId: conversationId,
+      room: _isGroup(conversationId),
+      body: body,
+      files: List.of(files),
+      ids: ids,
+    );
+    _fileJobs[group] = job;
+    _publish(conversationId);
+    _ref.read(conversationListProvider.notifier).markAnswered(
+          conversationId,
+          roomPreview(body.isEmpty ? '' : body,
+              files: [
+                for (final f in files)
+                  oh.FileAttachment(fileId: '-', filename: f.name),
+              ]),
+        );
+    return _sendFiles(job);
+  }
+
+  Future<bool> _sendFiles(_FileJob job) async {
+    final conversationId = job.conversationId;
+    final ids = job.ids;
+    final list = _ref.read(conversationListProvider.notifier);
+    _fileSending.add(job.group);
+
+    void mark(types.Status s, {String? why, String? echo}) {
+      for (final id in ids) {
+        _replace(conversationId, id, (m) {
+          // Echoed back already: the server has it.
+          if (m.metadata?[kEcho] != null) return m;
+          final meta = {...?m.metadata}..remove(kProgress);
+          if (why != null) {
+            meta[kFailure] = why;
+          } else {
+            meta.remove(kFailure);
+          }
+          if (echo != null) meta[kEcho] = echo;
+          return m.copyWith(status: s, metadata: meta);
+        });
+      }
+    }
+
+    void progress(double p) {
+      for (final id in ids) {
+        _replace(
+          conversationId,
+          id,
+          (m) => m.status == types.Status.sending
+              ? m.copyWith(metadata: {...?m.metadata, kProgress: p})
+              : m,
+        );
+      }
+    }
+
+    // Let the bubbles paint before the files are read and sent.
+    await _nextFrame();
+
+    final client = _ref.read(openHumanClientProvider);
+    String? inv;
+    try {
+      // Upload what is not on the server yet (a retry skips the rest).
+      var total = 0;
+      for (var i = 0; i < job.files.length; i++) {
+        if (job.fileIds[i] == null) total += job.files[i].bytes.length;
+      }
+      var done = 0;
+      var shown = -1;
+      for (var i = 0; i < job.files.length; i++) {
+        if (job.fileIds[i] != null) continue;
+        final f = job.files[i];
+        final info = await client.uploadFile(
+          f.name,
+          f.bytes,
+          mime: f.mime ?? mimeForName(f.name),
+          onProgress: (sent, of) {
+            if (total <= 0) return;
+            final pct = ((done + sent) * 100 / total).floor().clamp(0, 100);
+            if (pct == shown) return;
+            shown = pct;
+            progress(pct / 100);
+          },
+        );
+        job.fileIds[i] = info.id;
+        done += f.bytes.length;
+      }
+      final fileIds = [for (final id in job.fileIds) id!];
+
+      if (job.room) {
+        final r = await client.postRoomMessage(
+          conversationId,
+          text: job.body,
+          fileIds: fileIds,
+        );
+        final echo = r['id'];
+        mark(types.Status.delivered, echo: echo is String ? echo : null);
+      } else {
+        // The same way a written reply goes: into the open turn, which
+        // stays open, reaching a parked request when there is one.
+        inv = _invocations.remove(conversationId);
+        final r = await client.answer(
+          conversationId,
+          text: job.body,
+          fileIds: fileIds,
+          endTurn: false,
+          invocationId: inv,
+        );
+        if (!r.ok) {
+          if (inv != null) _invocations[conversationId] = inv;
+          final why = r.errorCode == 'bad_attachment'
+              ? serverNotice('bad_attachment', '')!
+              : r.errorCode == 'not_a_member'
+                  ? kNotAMember
+                  : '未发送';
+          mark(types.Status.error, why: why);
+          list.markFailed(conversationId);
+          return false;
+        }
+        mark(r.live ? types.Status.delivered : types.Status.sent);
+      }
+      _fileJobs.remove(job.group);
+      list.markSent(conversationId);
+      return true;
+    } catch (e) {
+      debugPrint('[Chat] file send failed: $e');
+      if (inv != null) _invocations[conversationId] = inv;
+      final reason = e.toString();
+      if (reason.contains('not_a_member')) {
+        mark(types.Status.error, why: kNotAMember);
+        list.markFailed(conversationId);
+        list.markRemoved(conversationId);
+      } else if (reason.contains('bad_attachment')) {
+        mark(types.Status.error, why: serverNotice('bad_attachment', '')!);
+        list.markFailed(conversationId);
+      } else {
+        mark(types.Status.error, why: '发送失败：${_short(e)}');
+        list.markFailed(conversationId);
+      }
+      return false;
+    } finally {
+      _fileSending.remove(job.group);
+    }
+  }
+
   /// Send a failed answer again, as it was.
   bool _retryAnswer(String group) {
+    final files = _fileJobs[group];
+    if (files != null) {
+      if (_fileSending.contains(group)) return false;
+      if (_ref.read(removedRoomsProvider).contains(files.conversationId)) {
+        return false;
+      }
+      for (final id in files.ids) {
+        _replace(
+          files.conversationId,
+          id,
+          (m) => m.copyWith(
+            status: types.Status.sending,
+            metadata: {...?m.metadata}..remove(kFailure),
+          ),
+        );
+      }
+      unawaited(_sendFiles(files));
+      return true;
+    }
     final job = _answers[group];
     if (job == null || _answering.contains(job.taskMessageId)) return false;
     for (final id in job.ids) {
@@ -835,6 +1117,7 @@ class ChatController extends StateNotifier<List<types.Message>> {
     _rawEventSub?.cancel();
     _connSub?.cancel();
     _asyncSub?.cancel();
+    _dissolvedSub?.cancel();
     _activeConvSub?.close();
     super.dispose();
   }
@@ -857,6 +1140,30 @@ class _AnswerJob {
   final String body;
   final List<OutgoingFile> files;
   final bool decline;
+
+  /// The timeline entries showing it.
+  final List<String> ids;
+}
+
+/// Files (and words) I sent outside any task: kept so a failed send goes
+/// again as it was, reusing what already uploaded.
+class _FileJob {
+  _FileJob({
+    required this.group,
+    required this.conversationId,
+    required this.room,
+    required this.body,
+    required this.files,
+    required this.ids,
+  }) : fileIds = List<String?>.filled(files.length, null);
+  final String group;
+  final String conversationId;
+  final bool room;
+  final String body;
+  final List<OutgoingFile> files;
+
+  /// The stored id of each file once uploaded.
+  final List<String?> fileIds;
 
   /// The timeline entries showing it.
   final List<String> ids;

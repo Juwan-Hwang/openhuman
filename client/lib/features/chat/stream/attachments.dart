@@ -29,6 +29,63 @@ ImageProvider? imageFor(String uri) {
   return null;
 }
 
+/// A picture from an attachment URI: inline, a link, or a file stored on
+/// the server (read with my own key, once).
+class AttachmentImage extends StatelessWidget {
+  const AttachmentImage({
+    super.key,
+    required this.uri,
+    this.fit = BoxFit.contain,
+    required this.broken,
+  });
+  final String uri;
+  final BoxFit fit;
+  final Widget broken;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = imageFor(uri);
+    if (p != null) {
+      return Image(
+        image: p,
+        fit: fit,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => broken,
+      );
+    }
+    if (storedFileIdOf(uri) == null) return broken;
+    return FutureBuilder<Uint8List?>(
+      future: bytesOf(uri),
+      builder: (context, snap) {
+        final b = snap.data;
+        if (b != null) {
+          return Image.memory(
+            b,
+            fit: fit,
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => broken,
+          );
+        }
+        if (snap.connectionState == ConnectionState.done) return broken;
+        return const SizedBox(
+          width: 160,
+          height: 120,
+          child: Center(
+            child: SizedBox.square(
+              dimension: 14,
+              child: CircularProgressIndicator(strokeWidth: 1.5),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Whether [uri] can be shown as a picture at all.
+bool _viewable(String uri) =>
+    imageFor(uri) != null || storedFileIdOf(uri) != null;
+
 /// Lays out a run of attachments: pictures as a grid, everything else as
 /// a column of tiles.
 class AttachmentList extends StatelessWidget {
@@ -112,7 +169,7 @@ class _Thumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = imageFor(uri);
+    final viewable = _viewable(uri);
     final broken = Container(
       padding: const EdgeInsets.all(Sp.x3),
       color: Dk.imageFloor,
@@ -129,7 +186,7 @@ class _Thumb extends StatelessWidget {
       semanticLabel: '查看图片 ${index + 1}',
       cursor: SystemMouseCursors.zoomIn,
       radius: Rd.lg,
-      onTap: p == null ? null : () => _openViewer(context, index),
+      onTap: !viewable ? null : () => _openViewer(context, index),
       builder: (context, s) => AnimatedContainer(
         duration: Mo.of(context, Mo.instant),
         decoration: BoxDecoration(
@@ -138,14 +195,11 @@ class _Thumb extends StatelessWidget {
           border: Border.all(color: s.lit ? Dk.line2 : Dk.line),
         ),
         clipBehavior: Clip.antiAlias,
-        child: p == null
-            ? broken
-            : Image(
-                image: p,
-                fit: cover ? BoxFit.cover : BoxFit.contain,
-                gaplessPlayback: true,
-                errorBuilder: (_, __, ___) => broken,
-              ),
+        child: AttachmentImage(
+          uri: uri,
+          fit: cover ? BoxFit.cover : BoxFit.contain,
+          broken: broken,
+        ),
       ),
     );
   }
@@ -175,7 +229,6 @@ class _ViewerState extends State<_Viewer> {
   @override
   Widget build(BuildContext context) {
     final img = widget.images[_i];
-    final p = imageFor(img.uri);
     final many = widget.images.length > 1;
     return CallbackShortcuts(
       bindings: {
@@ -195,7 +248,10 @@ class _ViewerState extends State<_Viewer> {
                 child: InteractiveViewer(
                   maxScale: 6,
                   child: Center(
-                    child: p == null ? const SizedBox() : Image(image: p),
+                    child: AttachmentImage(
+                      uri: img.uri,
+                      broken: const SizedBox(),
+                    ),
                   ),
                 ),
               ),
@@ -253,7 +309,7 @@ Future<void> saveAttachment(
 
 /// Open an attachment with the system's own app.
 Future<void> openAttachment(
-    BuildContext context, String name, String uri) async {
+    BuildContext context, String name, String uri, {String? mime}) async {
   final bytes = await bytesOf(uri);
   if (!context.mounted) return;
   if (bytes == null) {
@@ -263,7 +319,8 @@ Future<void> openAttachment(
   final safe = _safeName(name, uri);
   OpenOutcome out;
   try {
-    out = await FilesIo.open(safe, bytes, mime: decodeDataUrl(uri)?.$1);
+    out = await FilesIo.open(safe, bytes,
+        mime: decodeDataUrl(uri)?.$1 ?? mime);
   } catch (_) {
     out = OpenOutcome.failed;
   }
@@ -430,6 +487,12 @@ class _AudioTileState extends State<AudioTile> {
         return;
       }
       final d = decodeDataUrl(widget.uri);
+      if (d == null && storedFileIdOf(widget.uri) != null) {
+        final b = await bytesOf(widget.uri);
+        if (b == null) throw StateError('unavailable');
+        await p.play(BytesSource(b, mimeType: mimeForName(widget.name)));
+        return;
+      }
       await p.play(
         d != null
             ? BytesSource(Uint8List.fromList(d.$2), mimeType: d.$1)
@@ -738,6 +801,18 @@ class _DataTileState extends State<DataTile> {
             glyph: _open ? Glyph.eyeOff : Glyph.eye,
             label: _open ? '收起' : '预览',
             onTap: () => setState(() => _open = !_open),
+          ),
+        if (storedFileIdOf(widget.uri) != null)
+          DkIconButton(
+            key: ValueKey('file-open-${storedFileIdOf(widget.uri)}'),
+            glyph: Glyph.folder,
+            label: '打开',
+            onTap: () => openAttachment(
+              context,
+              widget.name,
+              widget.uri,
+              mime: widget.mime,
+            ),
           ),
         DkIconButton(
           glyph: Glyph.save,

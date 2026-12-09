@@ -6,6 +6,8 @@
 /// `GET /v1/conversations/:id/messages`.
 library;
 
+import 'attachments.dart';
+
 /// A conversation as returned by the history endpoint.
 class HistoryConversation {
   const HistoryConversation({
@@ -72,6 +74,7 @@ class HistoryMessage {
     this.images = const [],
     this.createdAt,
     this.request,
+    this.attachments = const [],
   });
 
   factory HistoryMessage.fromJson(Map<String, dynamic> json) {
@@ -88,8 +91,12 @@ class HistoryMessage {
       request: json['request'] is Map<String, dynamic>
           ? json['request'] as Map<String, dynamic>
           : null,
+      attachments: attachmentsIn(json),
     );
   }
+
+  /// Files posted with this message (a room message, a 1:1 reply).
+  final List<FileAttachment> attachments;
 
   /// The request's shape as the server recorded it: for an API task its
   /// kind (`"api"`), endpoint, answer contract, spec and deadline.

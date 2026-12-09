@@ -70,8 +70,11 @@ final _attachmentId = RegExp(r'^(.+)-(img|file)\d+$');
 /// One thing in the stream: a message, the files that came with it, or
 /// a task card.
 class StreamItem {
-  StreamItem({this.text, List<types.Message>? files})
+  StreamItem({this.text, List<types.Message>? files, this.system})
       : files = files ?? <types.Message>[];
+
+  /// A line from the app itself ("群主已解散群聊「work」"), centred.
+  final types.SystemMessage? system;
 
   /// The written part, when there is one.
   types.TextMessage? text;
@@ -91,7 +94,7 @@ class StreamItem {
   /// A reply of mine follows this task.
   bool answered = false;
 
-  types.Message get lead => text ?? files.first;
+  types.Message get lead => text ?? system ?? files.first;
   String get id => lead.id;
   types.User get author => lead.author;
   int get at => lead.createdAt ?? 0;
@@ -162,6 +165,8 @@ List<StreamItem> buildItems(List<types.Message> newestFirst, {String? meId}) {
       } else {
         out.add(StreamItem(files: [m]));
       }
+    } else if (m is types.SystemMessage) {
+      out.add(StreamItem(system: m));
     } else if (m is types.TextMessage) {
       // Nothing to show (an agent turn that was only harness blocks):
       // an empty row would draw as a blank grey block.
@@ -331,6 +336,9 @@ class _MessageStreamState extends State<MessageStream> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (it.dayBreak) _DayMarker(dayLabel(beijing(it.at), now)),
+                  if (it.system != null)
+                    _SystemLine(it.system!.text)
+                  else
                   Enter(
                     // Only the newest row animates in.
                     enabled: i == 0,
@@ -936,6 +944,39 @@ class _DeliveryLine extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: Sp.x15, right: Sp.x05),
       child: Semantics(liveRegion: true, child: line),
+    );
+  }
+}
+
+/// A line from the app itself, centred in the stream.
+class _SystemLine extends StatelessWidget {
+  const _SystemLine(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = StreamScope.of(context);
+    return Padding(
+      key: const ValueKey('stream-system-line'),
+      padding: EdgeInsets.fromLTRB(g.side, Sp.x4, g.side, Sp.x1),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Sp.x3,
+            vertical: Sp.x1,
+          ),
+          decoration: BoxDecoration(
+            color: Dk.p2,
+            borderRadius: BorderRadius.circular(Rd.pill),
+            border: Border.all(color: Dk.line),
+          ),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: Ty.small.copyWith(fontSize: 12, color: Dk.t2),
+          ),
+        ),
+      ),
     );
   }
 }

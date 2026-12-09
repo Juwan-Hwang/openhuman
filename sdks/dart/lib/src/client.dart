@@ -44,6 +44,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'attachments.dart';
 import 'capabilities.dart';
 import 'connection.dart';
 import 'events.dart';
@@ -217,6 +218,9 @@ class OpenHumanClient {
   /// Controller for `profile.updated` events.
   final _profileUpdatesController = StreamController<ProfileUpdate>.broadcast();
 
+  /// Controller for `room.dissolved` events.
+  final _roomDissolvedController = StreamController<RoomDissolved>.broadcast();
+
   /// Controller for raw (untyped) events — passthrough.
   final _rawEventsController = StreamController<OpenHumanEvent>.broadcast();
 
@@ -297,6 +301,11 @@ class OpenHumanClient {
   /// Stream of `profile.updated` events: a human (the signed-in one, or a
   /// member of one of their rooms) changed their name or picture.
   Stream<ProfileUpdate> get profileUpdates => _profileUpdatesController.stream;
+
+  /// `room.dissolved`: the owner dissolved a room I was in (live, or
+  /// replayed on connect when I was offline). The `room.member_left`
+  /// that follows it is kept for older clients.
+  Stream<RoomDissolved> get roomDissolutions => _roomDissolvedController.stream;
 
   /// Stream of raw, untyped [OpenHumanEvent] frames.
   ///
@@ -412,6 +421,15 @@ class OpenHumanClient {
         // Unknown to the typed enum — already forwarded to rawEvents.
         if (event.eventType == 'profile.updated') {
           _handleProfileUpdated(event);
+        } else if (event.eventType == 'room.dissolved') {
+          try {
+            _roomDissolvedController.add(RoomDissolved.fromJson(
+              event.data,
+              conversationId: event.conversationId,
+            ));
+          } on Object {
+            // Malformed payload — ignore.
+          }
         }
         break;
     }
@@ -759,6 +777,25 @@ class OpenHumanClient {
     return _getJson('/v1/rooms/$roomId/messages${q.isEmpty ? '' : '?$q'}');
   }
 
+  /// Post a message into a room (member): words, files already uploaded
+  /// to `/v1/files` (at most 10), or both — text may be empty when files
+  /// are attached. `POST /v1/rooms/:id/messages`; returns the stored
+  /// message (`id`, `room_seq`, `metadata.attachments`, …). Throws with
+  /// the server's reason when refused (`not_a_member`, `bad_attachment`).
+  Future<Map<String, dynamic>> postRoomMessage(
+    String roomId, {
+    String text = '',
+    List<String> fileIds = const [],
+  }) {
+    return _sendJson(
+      '/v1/rooms/$roomId/messages',
+      body: {
+        'text': text,
+        if (fileIds.isNotEmpty) 'file_ids': fileIds,
+      },
+    );
+  }
+
   /// Rename an agent.
   ///
   /// The name the seed data or the issuing tool chose is rarely what the
@@ -942,6 +979,7 @@ class OpenHumanClient {
     List<ReplyAttachment> attachments = const [],
     bool endTurn = true,
     String? invocationId,
+    List<String> fileIds = const [],
     void Function(int sent, int total)? onProgress,
   }) async {
     final r = await _request(
@@ -954,6 +992,7 @@ class OpenHumanClient {
         if (invocationId != null) 'invocation_id': invocationId,
         if (attachments.isNotEmpty)
           'attachments': [for (final a in attachments) a.toJson()],
+        if (fileIds.isNotEmpty) 'file_ids': fileIds,
       },
       timeout: const Duration(minutes: 5),
       onProgress: onProgress,
@@ -1271,6 +1310,7 @@ class OpenHumanClient {
     _errorsController.close();
     _rawEventsController.close();
     _profileUpdatesController.close();
+    _roomDissolvedController.close();
 
     _connection.dispose();
   }

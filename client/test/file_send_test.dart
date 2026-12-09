@@ -27,6 +27,8 @@ class _Client extends FakeClient {
   final answers = <Completer<oh.AnswerResult>>[];
   final uploads = <Completer<oh.StoredFileInfo>>[];
   final uploadNames = <String>[];
+  final answerFileIds = <List<String>>[];
+  final answerEndTurn = <bool>[];
 
   @override
   Future<oh.AnswerResult> answer(
@@ -35,8 +37,11 @@ class _Client extends FakeClient {
     List<oh.ReplyAttachment> attachments = const [],
     bool endTurn = true,
     String? invocationId,
+    List<String> fileIds = const [],
     void Function(int sent, int total)? onProgress,
   }) {
+    answerFileIds.add(List.of(fileIds));
+    answerEndTurn.add(endTurn);
     final c = Completer<oh.AnswerResult>();
     answers.add(c);
     return c.future;
@@ -239,8 +244,71 @@ void main() {
   });
 
   group('the paperclip', () {
-    testWidgets('in a conversation that only takes words, says why',
+    testWidgets('attaches any file, with no task asking for one',
         (tester) async {
+      final old = FilesIo.pick;
+      addTearDown(() => FilesIo.pick = old);
+      List<String>? asked;
+      FilesIo.pick = (ext) async {
+        asked = ext;
+        return [_voice];
+      };
+      List<OutgoingFile>? sent;
+      await tester.pumpWidget(MaterialApp(
+        theme: darkTheme,
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: Composer(
+              enabled: true,
+              onSend: (_) {},
+              fileTypes: const [],
+              onSendFiles: (text, files) => sent = files,
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.byKey(const ValueKey('composer-attach')));
+      await tester.pump();
+      expect(asked, isEmpty);
+      expect(find.textContaining('只能发送文字'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pump();
+      expect(sent, hasLength(1));
+    });
+
+    testWidgets('holds at most 10 files, and says so', (tester) async {
+      final old = FilesIo.pick;
+      addTearDown(() => FilesIo.pick = old);
+      FilesIo.pick = (ext) async => [
+            for (var i = 0; i < 12; i++)
+              OutgoingFile(name: 'f$i.txt', bytes: Uint8List(i + 1)),
+          ];
+      List<OutgoingFile>? sent;
+      await tester.pumpWidget(MaterialApp(
+        theme: darkTheme,
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: Composer(
+              enabled: true,
+              onSend: (_) {},
+              onSendFiles: (text, files) => sent = files,
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.byKey(const ValueKey('composer-attach')));
+      await tester.pump();
+      expect(find.text(kTooManyFiles), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await tester.pump();
+      expect(sent, hasLength(kMaxFiles));
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('is off where nothing can be sent', (tester) async {
       await tester.pumpWidget(MaterialApp(
         theme: darkTheme,
         home: Scaffold(
@@ -252,7 +320,7 @@ void main() {
       ));
       await tester.tap(find.byKey(const ValueKey('composer-attach')));
       await tester.pump();
-      expect(find.text(kTextOnlyChat), findsOneWidget);
+      expect(find.textContaining('只能发送文字'), findsNothing);
     });
 
     testWidgets('opens the picker and sends the file when it can',
@@ -289,6 +357,60 @@ void main() {
       await tester.pump();
       expect(sent, hasLength(1));
       expect(sent!.single.name, 'voice.mp3');
+    });
+  });
+
+  group('files sent any time (no task)', () {
+    testWidgets('1:1: uploaded, then replied with file_ids into the open '
+        'turn; a retry reuses the upload', (tester) async {
+      final fake = _Client();
+      final c = await _pumpStream(tester, fake);
+      final ctl = c.read(chatControllerProvider.notifier);
+      final done = ctl.sendWithFiles('看这个', [_voice]);
+      await tester.pump();
+      expect(find.text('voice.mp3'), findsOneWidget);
+      expect(find.text('看这个'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 200));
+      fake.uploads.single.complete(const oh.StoredFileInfo(
+        id: 'file-aaaaaaaaaaaa',
+        filename: 'voice.mp3',
+        bytes: 4096,
+      ));
+      await tester.pump();
+      expect(fake.answerFileIds.single, ['file-aaaaaaaaaaaa']);
+      expect(fake.answerEndTurn.single, isFalse);
+      fake.answers.single
+          .completeError(const SocketException('Connection reset'));
+      await tester.pump();
+      expect(await done, isFalse);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('发送失败'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('message-retry')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      // Not uploaded again.
+      expect(fake.uploadNames, ['voice.mp3']);
+      expect(fake.answerFileIds, hasLength(2));
+      expect(fake.answerFileIds.last, ['file-aaaaaaaaaaaa']);
+      fake.answers.last.complete(const oh.AnswerResult(ok: true, live: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('发送失败'), findsNothing);
+      expect(find.textContaining('已送达'), findsOneWidget);
+
+      // The echo, its file as a [文件] line, draws nothing new.
+      fake.msgs.add(const oh.MessageReceivedData(
+        conversationId: 'cnv_lin',
+        messageId: 'msg_echo',
+        senderId: 'hum_me',
+        senderType: 'human',
+        text: '看这个\n[文件] voice.mp3 (4.0 KB) 下载: '
+            'https://oh.example/v1/files/file-aaaaaaaaaaaa/content',
+      ));
+      await tester.pump();
+      expect(_sent(c), 2);
+      expect(find.text('voice.mp3'), findsOneWidget);
     });
   });
 

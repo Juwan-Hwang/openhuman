@@ -11,6 +11,10 @@
 /// MessageReceivedData          →    TextMessage
 ///   .images (image/*)          →    ImageMessage, one per picture
 ///   .images (audio, video, …)  →    FileMessage, one per file
+///   attachments (stored files) →    ImageMessage / FileMessage with an
+///                                   `ohfile:<id>` uri (read with my key)
+///   "[文件] 名 (大小) 下载: url"  →    the same, the line taken out of the
+///                                   words (1:1 replies with files)
 ///   request (raw event)        →    metadata['request'] (API tasks)
 /// HistoryMessage               →    the same
 /// ```
@@ -22,6 +26,7 @@ library;
 import 'package:flutter_chat_types/flutter_chat_types.dart' as types;
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
+import '../../core/files_io.dart';
 import '../../core/tasks.dart';
 
 /// Metadata key holding the request shape of an incoming message.
@@ -45,6 +50,9 @@ const kProgress = 'progress';
 /// `invocation` once it was sent.
 const kToolDraft = 'toolDraft';
 
+/// Metadata key: the stored file (`file-…`) an attachment shows.
+const kStoredFile = 'storedFile';
+
 types.User _author(String id, String? name, types.User me) => id == me.id
     ? me
     : types.User(id: id, firstName: name ?? id, role: types.Role.user);
@@ -55,14 +63,25 @@ List<types.Message> _build({
   required int createdAt,
   required String text,
   required List<String> attachments,
+  List<oh.FileAttachment> files = const [],
   Map<String, dynamic>? request,
 }) {
   final meta = request == null ? null : {kRequest: request};
   final out = <types.Message>[];
+  // Files named by readable lines (a 1:1 reply with files) show as files;
+  // the structured list wins where both name one.
+  final (words, lined) = oh.parseFileLines(text);
+  final stored = <oh.FileAttachment>[...files];
+  for (final f in lined) {
+    if (!stored.any((s) => s.fileId == f.fileId)) stored.add(f);
+  }
+  if (stored.isNotEmpty) text = words;
   // The server appends a `[图片]` marker for image-only messages; that
   // marker is redundant once the image itself is drawn.
   final clean = text.replaceAll('[图片]', '').trim();
-  if (clean.isNotEmpty || attachments.isEmpty || meta != null) {
+  if (clean.isNotEmpty ||
+      (attachments.isEmpty && stored.isEmpty) ||
+      meta != null) {
     out.add(
       types.TextMessage(
         author: author,
@@ -108,6 +127,39 @@ List<types.Message> _build({
       );
     }
   }
+  for (var i = 0; i < stored.length; i++) {
+    final f = stored[i];
+    final mime = f.mimeType ?? _mimeOfUrl(f.filename);
+    final uri = storedFileUri(f.fileId);
+    if (mediaOf(mime: mime, name: f.filename) == AnswerMedia.image) {
+      out.add(
+        types.ImageMessage(
+          author: author,
+          createdAt: createdAt,
+          id: '$id-img${attachments.length + i}',
+          uri: uri,
+          name: f.filename,
+          size: f.sizeBytes,
+          status: types.Status.delivered,
+          metadata: {kStoredFile: f.fileId},
+        ),
+      );
+    } else {
+      out.add(
+        types.FileMessage(
+          author: author,
+          createdAt: createdAt,
+          id: '$id-file${attachments.length + i}',
+          uri: uri,
+          name: f.filename,
+          mimeType: mime,
+          size: f.sizeBytes,
+          status: types.Status.delivered,
+          metadata: {kStoredFile: f.fileId},
+        ),
+      );
+    }
+  }
   return out;
 }
 
@@ -136,6 +188,7 @@ List<types.Message> messageReceivedToMessages(
   required DateTime eventTimestamp,
   required types.User humanUser,
   Map<String, dynamic>? request,
+  List<oh.FileAttachment> files = const [],
 }) =>
     _build(
       id: data.messageId,
@@ -143,6 +196,7 @@ List<types.Message> messageReceivedToMessages(
       createdAt: eventTimestamp.millisecondsSinceEpoch,
       text: data.text,
       attachments: data.images,
+      files: files,
       request: request,
     );
 
@@ -157,6 +211,7 @@ List<types.Message> historyMessageToMessages(
       createdAt: (data.createdAt ?? DateTime.now()).millisecondsSinceEpoch,
       text: data.text,
       attachments: data.images,
+      files: data.attachments,
       request: data.request,
     );
 

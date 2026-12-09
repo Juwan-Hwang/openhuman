@@ -8,8 +8,10 @@
 ///   After that the composer says so and offers 继续说 to reopen.
 /// * In a room, "@" opens member completion above the field; picking a
 ///   name inserts "@名字 ".
-/// * When the other person asked for files (a picture, a recording),
-///   the attach control adds them as chips and they go with the words.
+/// * The paperclip adds files (at most [kMaxFiles] per message) as chips
+///   and they go with the words, in a 1:1 chat and in a room alike. When
+///   the other person asked for certain kinds (a picture, a recording),
+///   the picker offers those.
 /// * Offline, the words stay in the field and send is held back.
 library;
 
@@ -82,8 +84,7 @@ class Composer extends StatefulWidget {
   /// No connection: typing is fine, sending waits.
   final bool offline;
 
-  /// File types the other person asked for; null when they can only
-  /// take words (plain chat), which disables attaching.
+  /// File types the picker offers; null or empty for any file.
   final List<String>? fileTypes;
 
   /// Send words with files.
@@ -93,8 +94,11 @@ class Composer extends StatefulWidget {
   State<Composer> createState() => _ComposerState();
 }
 
-/// Why the paperclip cannot add a file here.
-const String kTextOnlyChat = '此对话只能发送文字。对方请求图片、音频或视频时，才能在这里附加文件。';
+/// The most files one message carries (the server takes at most 10).
+const int kMaxFiles = 10;
+
+/// What the paperclip says when a message already holds [kMaxFiles].
+const String kTooManyFiles = '一次最多发送 $kMaxFiles 个文件';
 
 class _ComposerState extends State<Composer> {
   final _controller = TextEditingController();
@@ -102,7 +106,7 @@ class _ComposerState extends State<Composer> {
   final _files = <OutgoingFile>[];
   int _pick = 0;
 
-  bool get _canAttach => widget.fileTypes != null && widget.onSendFiles != null;
+  bool get _canAttach => widget.onSendFiles != null;
 
   /// The "@..." token under the caret, if any: (start index, query).
   (int, String)? _activeToken() {
@@ -177,6 +181,11 @@ class _ComposerState extends State<Composer> {
 
   Future<void> _attach() async {
     if (_picking) return;
+    if (_files.length >= kMaxFiles) {
+      Haptic.warn();
+      toast(context, kTooManyFiles);
+      return;
+    }
     _picking = true;
     try {
       final picked = await FilesIo.pick(widget.fileTypes ?? const []);
@@ -187,21 +196,19 @@ class _ComposerState extends State<Composer> {
         for (final f in picked)
           if (have.add('${f.name}/${f.bytes.length}')) f,
       ];
-      if (fresh.length < picked.length) toast(context, '已添加过这个文件');
-      setState(() => _files.addAll(fresh));
+      final room = kMaxFiles - _files.length;
+      if (fresh.length > room) {
+        toast(context, kTooManyFiles);
+      } else if (fresh.length < picked.length) {
+        toast(context, '已添加过这个文件');
+      }
+      setState(() => _files.addAll(fresh.take(room)));
       _focus.requestFocus();
     } catch (_) {
       if (mounted) toast(context, '无法打开文件选择器');
     } finally {
       _picking = false;
     }
-  }
-
-  /// The paperclip in a conversation that only takes words: say so,
-  /// instead of a button that does nothing.
-  void _cannotAttach() {
-    Haptic.warn();
-    toast(context, kTextOnlyChat);
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -323,9 +330,9 @@ class _ComposerState extends State<Composer> {
         DkIconButton(
           key: const ValueKey('composer-attach'),
           glyph: Glyph.attach,
-          label: _canAttach ? '添加文件' : '对方仅支持文字',
+          label: '添加文件',
           color: _canAttach ? null : Dk.t3,
-          onTap: _canAttach ? _attach : _cannotAttach,
+          onTap: _canAttach ? _attach : null,
         ),
         const SizedBox(width: Sp.x2),
         const Spacer(),
