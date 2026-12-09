@@ -231,12 +231,18 @@ class ChatController extends StateNotifier<List<types.Message>> {
     final me = _humanUser.id;
     oh.HistoryMessage? newest;
     var missed = 0;
+    var moved = false;
     for (final m in got) {
       final seq = m.roomSeq;
       if (seq != null) _seq.observe(conversationId, seq);
-      if (_shown(bucket, m.id)) continue;
+      if (_shown(bucket, m.id)) {
+        if (seq != null && _placeEcho(bucket, m.id, seq)) moved = true;
+        continue;
+      }
       final mine = m.senderId == me;
       if (mine && _adoptEcho(bucket, _asReceived(m), m.attachments)) {
+        if (seq != null) _placeEcho(bucket, m.id, seq);
+        moved = true;
         continue;
       }
       if (mine) {
@@ -262,7 +268,10 @@ class ChatController extends StateNotifier<List<types.Message>> {
       newest = m;
       if (!mine) missed++;
     }
-    if (newest == null) return;
+    if (newest == null) {
+      if (moved) _publish(conversationId);
+      return;
+    }
     _publish(conversationId);
     final list = _ref.read(conversationListProvider.notifier);
     list.applyLastMessage(conversationId, newest, me: me);
@@ -305,26 +314,45 @@ class ChatController extends StateNotifier<List<types.Message>> {
       return v is int ? v : null;
     }
 
+    final t = (at ?? DateTime.now()).millisecondsSinceEpoch;
     var i = -1;
     if (seq != null) {
+      // Older in the room log goes below it. What has no seq (mine still
+      // on its way or not sent, a notice) is placed by time, so a file I
+      // sent never stays pinned under everything that came after it. A
+      // tool card I am still filling in is not a message yet: it stays
+      // under the timeline.
       i = bucket.indexWhere((x) {
         final s = seqOf(x);
-        return s != null && s < seq;
+        if (s != null) return s < seq;
+        if (x.metadata?[kToolDraft] != null) return false;
+        return (x.createdAt ?? 0) <= t;
       });
-      if (i < 0) {
-        final lastNewer = bucket.lastIndexWhere((x) {
-          final s = seqOf(x);
-          return s != null && s > seq;
-        });
-        if (lastNewer >= 0) i = lastNewer + 1;
-      }
-    }
-    if (i < 0) {
-      final t = (at ?? DateTime.now()).millisecondsSinceEpoch;
+    } else {
       i = bucket.indexWhere((x) => (x.createdAt ?? 0) < t);
-      if (i < 0) i = bucket.length;
     }
+    if (i < 0) i = bucket.length;
     bucket.insertAll(i, parts.reversed);
+  }
+
+  /// The room log numbered a message of mine already on screen (the parts
+  /// carrying [echoId]): give them the seq and move them to that place in
+  /// the log, so what was said after it lands below it. Returns whether
+  /// anything moved.
+  bool _placeEcho(List<types.Message> bucket, String echoId, int seq) {
+    final parts = <types.Message>[];
+    // Oldest first.
+    for (var i = bucket.length - 1; i >= 0; i--) {
+      final x = bucket[i];
+      if (x.metadata?[kEcho] != echoId || x.metadata?[kRoomSeq] == seq) {
+        continue;
+      }
+      bucket.removeAt(i);
+      parts.add(x.copyWith(metadata: {...?x.metadata, kRoomSeq: seq}));
+    }
+    if (parts.isEmpty) return false;
+    _insertOrdered(bucket, parts, seq: seq);
+    return true;
   }
 
   Future<void> _loadHistory() async {
@@ -500,11 +528,20 @@ class ChatController extends StateNotifier<List<types.Message>> {
       ];
     }
     final bucket = _byConversation.putIfAbsent(data.conversationId, () => []);
-    if (_shown(bucket, data.messageId)) return;
+    if (_shown(bucket, data.messageId)) {
+      // My files, confirmed by the post before this push: now in their
+      // place in the room log.
+      if (seq != null && _placeEcho(bucket, data.messageId, seq)) {
+        _publish(data.conversationId);
+      }
+      return;
+    }
 
     final mine = data.senderId == _humanUser.id;
     if (mine && _adoptEcho(bucket, data, files)) {
-      // My answer, already on screen: it stays as drawn, now confirmed.
+      // My answer, already on screen: it stays as drawn, now confirmed,
+      // and takes its place in the room log.
+      if (seq != null) _placeEcho(bucket, data.messageId, seq);
       _publish(data.conversationId);
       return;
     }
@@ -1202,6 +1239,15 @@ class ChatController extends StateNotifier<List<types.Message>> {
         );
         final echo = r['id'];
         mark(types.Status.delivered, echo: echo is String ? echo : null);
+        final seq = r['room_seq'];
+        if (echo is String && seq is int) {
+          final gap = _seq.observe(conversationId, seq);
+          final bucket = _byConversation[conversationId];
+          if (bucket != null && _placeEcho(bucket, echo, seq)) {
+            _publish(conversationId);
+          }
+          if (gap != null) unawaited(backfill(conversationId, afterSeq: gap));
+        }
       } else {
         // The same way a written reply goes: into the open turn, which
         // stays open, reaching a parked request when there is one.
