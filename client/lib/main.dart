@@ -19,7 +19,13 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   registerVideoBackends();
   await NotificationService.initialize();
-  await TrayService.instance.initialize();
+  // The tray is a convenience: whatever a platform plugin throws while it
+  // is set up, the console itself must still start.
+  try {
+    await TrayService.instance.initialize();
+  } catch (e) {
+    debugPrint('[OpenHuman] tray unavailable: $e');
+  }
 
   // Without this, a single unhandled error — a send over a socket that
   // was reaped upstream, say — takes the whole application down rather

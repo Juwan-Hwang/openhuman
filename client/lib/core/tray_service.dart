@@ -8,8 +8,10 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:path/path.dart' as p;
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
@@ -65,11 +67,27 @@ class TrayService with WindowListener, TrayListener {
     windowManager.setPreventClose(true);
     windowManager.addListener(this);
 
-    trayManager.addListener(this);
-    await _setTrayIcon();
-    await trayManager.setToolTip('OpenHuman');
-    await _setMenu();
+    // Only with a tray icon does hiding on close leave a way back. Without
+    // one (no icon, or a plugin that fails), close quits as usual instead of
+    // leaving an invisible window behind.
+    try {
+      trayManager.addListener(this);
+      if (!await _setTrayIcon()) {
+        throw StateError('no tray icon');
+      }
+      await _setToolTip('OpenHuman');
+      await _setMenu();
+      _trayUp = true;
+    } catch (e) {
+      debugPrint('[Tray] unavailable, closing the window quits: $e');
+      trayManager.removeListener(this);
+      await windowManager.setPreventClose(false);
+    }
   }
+
+  /// Whether the tray icon and its menu are up (the way back to a hidden
+  /// window).
+  bool _trayUp = false;
 
   /// How many people are waiting on a reply, for the tray's hover text.
   int _waiting = -1;
@@ -77,16 +95,26 @@ class TrayService with WindowListener, TrayListener {
   /// Keep the tray's hover text on whether anyone is waiting on me, so
   /// a glance at the taskbar answers it without opening the window.
   Future<void> setWaiting(int count) async {
-    if (!_initialised || count == _waiting) return;
+    if (!_trayUp || count == _waiting) return;
     _waiting = count;
-    await trayManager.setToolTip(trayTooltip(count));
+    await _setToolTip(trayTooltip(count));
   }
+
+  /// Sets the tray's hover text where the platform has one.
+  ///
+  /// tray_manager implements `setToolTip` on Windows and macOS only; its
+  /// Linux plugin has no such method and answers MissingPluginException.
+  /// Uncaught, that aborted `main()` before `runApp` and left Linux users
+  /// with a blank window. Linux trays (AppIndicator) show no hover text, so
+  /// the call is skipped there; the guard below covers any other platform
+  /// plugin that turns out not to implement it.
+  Future<void> _setToolTip(String text) => setTrayToolTip(text);
 
   /// Windows wants an .ico, and the runner's own icon is not copied into
   /// the build output — so it ships as an asset and is read from beside
   /// the executable. Without a resolved icon the tray stays empty and
   /// the window would then have no way back.
-  Future<void> _setTrayIcon() async {
+  Future<bool> _setTrayIcon() async {
     final exeDir = p.dirname(Platform.resolvedExecutable);
     final candidates = Platform.isWindows
         ? <String>[
@@ -104,10 +132,11 @@ class TrayService with WindowListener, TrayListener {
     for (final candidate in candidates) {
       if (File(candidate).existsSync()) {
         await trayManager.setIcon(candidate);
-        return;
+        return true;
       }
     }
     debugPrint('[Tray] no icon found at: ${candidates.join(", ")}');
+    return false;
   }
 
   Future<void> _setMenu() => trayManager.setContextMenu(
@@ -136,6 +165,10 @@ class TrayService with WindowListener, TrayListener {
   @override
   void onWindowClose() async {
     if (_quitting) {
+      await windowManager.destroy();
+      return;
+    }
+    if (!_trayUp) {
       await windowManager.destroy();
       return;
     }
@@ -170,6 +203,29 @@ class TrayService with WindowListener, TrayListener {
     }
   }
 }
+
+/// Sets the tray's hover text where the platform has one.
+///
+/// tray_manager implements `setToolTip` on Windows and macOS only; its
+/// Linux plugin has no such method and answers MissingPluginException.
+/// Uncaught, that aborted `main()` before `runApp` and left Linux users
+/// with a blank window (BUG-01). Linux trays (AppIndicator) show no hover
+/// text, so the call is skipped there; the catch covers any other platform
+/// plugin that turns out not to implement it.
+@visibleForTesting
+Future<void> setTrayToolTip(String text, {TargetPlatform? platform}) async {
+  if (!trayToolTipSupported(platform ?? defaultTargetPlatform)) return;
+  try {
+    await trayManager.setToolTip(text);
+  } on MissingPluginException {
+    debugPrint('[Tray] setToolTip not implemented on this platform');
+  }
+}
+
+/// Whether tray_manager can set a hover text on [platform]: Windows and
+/// macOS only (its Linux plugin has no `setToolTip`).
+bool trayToolTipSupported(TargetPlatform platform) =>
+    platform == TargetPlatform.windows || platform == TargetPlatform.macOS;
 
 /// The tray's hover text.
 String trayTooltip(int waiting) =>
