@@ -204,6 +204,11 @@ pub async fn list_messages(
             if let Some(a) = m.metadata.get("attachments") {
                 v["attachments"] = a.clone();
             }
+            // A room message's place in the room log, so a client can
+            // tell later pushes that skipped some from ones that did not.
+            if let Some(seq) = m.room_seq {
+                v["room_seq"] = json!(seq);
+            }
             v
         })
         .collect();

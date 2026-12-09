@@ -353,6 +353,9 @@ pub(crate) async fn drain_pending_messages(
                 obj.insert(key.to_string(), v.clone());
             }
         }
+        if let (Some(seq), Some(obj)) = (msg.room_seq, event.data.as_object_mut()) {
+            obj.insert("room_seq".to_string(), serde_json::json!(seq));
+        }
 
         if push_tx.send(protocol::event_to_json(&event)).is_err() {
             break;

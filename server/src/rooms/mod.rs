@@ -775,6 +775,12 @@ pub async fn append_and_broadcast(
     if let (Some(a), Some(obj)) = (stored.metadata.get("attachments"), event.data.as_object_mut()) {
         obj.insert("attachments".to_string(), a.clone());
     }
+    // Its place in the room log: a device that sees a push skip past the
+    // last seq it has knows it missed messages (sent while it had no
+    // socket) and fetches them with `GET /v1/rooms/:id/messages?after_seq=`.
+    if let (Some(seq), Some(obj)) = (stored.room_seq, event.data.as_object_mut()) {
+        obj.insert("room_seq".to_string(), serde_json::json!(seq));
+    }
     broadcast_event(app, room_id, &event).await;
     Some(stored)
 }

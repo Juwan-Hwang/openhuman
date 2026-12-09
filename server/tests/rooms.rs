@@ -2209,3 +2209,73 @@ async fn member_posts_a_file_members_download_tools_read_a_line() {
     let ev = ws_until(&mut alice_ws, "message.received", 5).await;
     assert_eq!(ev["data"]["attachments"][0]["file_id"], fid.as_str());
 }
+
+/// A device that was between sockets misses a push; the seq on the next
+/// one tells it so, and the room log since that seq has what it missed.
+#[tokio::test]
+async fn room_pushes_and_history_carry_room_seq_for_gap_fill() {
+    let (_app, addr) = app_with_humans(&["gbob"]).await;
+    let room = create_room(&addr, DEMO_KEY, "work").await;
+    let code = mint_invite(&addr, DEMO_KEY, &room).await;
+    join(&addr, &code, "ohk_test_gbob", "10.31.0.1").await;
+
+    let post = |text: &'static str| {
+        let room = room.clone();
+        async move {
+            let res = http()
+                .post(format!("http://{}/v1/rooms/{}/messages", addr, room))
+                .bearer_auth(DEMO_KEY)
+                .json(&serde_json::json!({ "text": text }))
+                .send()
+                .await
+                .unwrap();
+            assert!(res.status().is_success(), "post: {}", res.status());
+        }
+    };
+
+    // Bob is offline for the first message (the phone between sockets).
+    post("一").await;
+    let mut bob_ws = ws_connect(&addr, "ohk_test_gbob").await;
+    let _ = ws_until(&mut bob_ws, "session.connected", 5).await;
+    post("二").await;
+    let got = ws_until(&mut bob_ws, "message.received", 5).await;
+    assert_eq!(got["data"]["text"], "二");
+    assert_eq!(got["data"]["room_seq"], 2, "push carries its room_seq");
+
+    // What he missed is after seq 0, and only seq 1 is missing.
+    let since = get_json(
+        &addr,
+        "ohk_test_gbob",
+        &format!("/v1/rooms/{}/messages?after_seq=0", room),
+    )
+    .await;
+    let seqs: Vec<i64> = since["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["room_seq"].as_i64().unwrap())
+        .collect();
+    assert_eq!(seqs, vec![1, 2]);
+    let after1 = get_json(
+        &addr,
+        "ohk_test_gbob",
+        &format!("/v1/rooms/{}/messages?after_seq=1", room),
+    )
+    .await;
+    assert_eq!(after1["messages"].as_array().unwrap().len(), 1);
+
+    // The conversation history endpoint names each message's seq too.
+    let hist = get_json(
+        &addr,
+        "ohk_test_gbob",
+        &format!("/v1/conversations/{}/messages", room),
+    )
+    .await;
+    let hseqs: Vec<i64> = hist["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["room_seq"].as_i64().unwrap())
+        .collect();
+    assert_eq!(hseqs, vec![1, 2]);
+}
