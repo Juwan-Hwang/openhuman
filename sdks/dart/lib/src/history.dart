@@ -75,6 +75,7 @@ class HistoryMessage {
     this.createdAt,
     this.request,
     this.attachments = const [],
+    this.roomSeq,
   });
 
   factory HistoryMessage.fromJson(Map<String, dynamic> json) {
@@ -92,8 +93,29 @@ class HistoryMessage {
           ? json['request'] as Map<String, dynamic>
           : null,
       attachments: attachmentsIn(json),
+      roomSeq: _asInt(json['room_seq']),
     );
   }
+
+  /// A row of `GET /v1/rooms/:id/messages`: it names no conversation
+  /// and no sender type, so those come from the room and the sender id
+  /// (people are `hum_…`, tools speaking for someone are agents).
+  factory HistoryMessage.fromRoomJson(
+    Map<String, dynamic> json, {
+    required String roomId,
+  }) {
+    final sender = json['sender_id'] as String? ?? '';
+    final type = json['sender_type'] as String? ??
+        (sender.startsWith('hum_') ? 'human' : 'agent');
+    return HistoryMessage.fromJson({
+      ...json,
+      'conversation_id': json['conversation_id'] ?? roomId,
+      'sender_type': type,
+    });
+  }
+
+  /// Position in the room log (`room_seq`), for room messages.
+  final int? roomSeq;
 
   /// Files posted with this message (a room message, a 1:1 reply).
   final List<FileAttachment> attachments;
@@ -114,7 +136,37 @@ class HistoryMessage {
   final DateTime? createdAt;
 }
 
+int? _asInt(Object? v) => v is int ? v : (v is num ? v.toInt() : null);
+
 DateTime? _parseDate(Object? value) {
   if (value is! String || value.isEmpty) return null;
-  return DateTime.tryParse(value);
+  return DateTime.tryParse(value) ?? _parseDisplayDate(value);
 }
+
+/// `Wed 2026-12-09 12:24 PM CST (UTC+08:00)` — the server's readable
+/// timestamp, which some responses carry instead of RFC 3339. Read as the
+/// instant it names, so a row with it still sorts by its real time
+/// instead of falling to the bottom.
+final RegExp _displayDate = RegExp(
+  r'(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?'
+  r'.*?\(UTC([+-])(\d{2}):?(\d{2})\)',
+  caseSensitive: false,
+);
+
+DateTime? _parseDisplayDate(String s) {
+  final m = _displayDate.firstMatch(s);
+  if (m == null) return null;
+  int g(int i) => int.parse(m.group(i)!);
+  var hour = g(4);
+  final ampm = m.group(7)?.toUpperCase();
+  if (ampm == 'PM' && hour < 12) hour += 12;
+  if (ampm == 'AM' && hour == 12) hour = 0;
+  final sign = m.group(8) == '-' ? -1 : 1;
+  final offset = Duration(hours: g(9), minutes: g(10)) * sign;
+  final local = DateTime.utc(
+    g(1), g(2), g(3), hour, g(5), m.group(6) == null ? 0 : g(6));
+  return local.subtract(offset);
+}
+
+/// Exposed for tests: how a server timestamp string is read.
+DateTime? parseServerDate(Object? value) => _parseDate(value);

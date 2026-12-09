@@ -22,6 +22,7 @@ library openhuman;
 export 'src/attachments.dart';
 export 'src/client.dart';
 export 'src/history.dart';
+export 'src/seq_gap.dart';
 export 'src/connection.dart';
 export 'src/events.dart';
 export 'src/messages.dart';

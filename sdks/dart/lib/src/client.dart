@@ -175,7 +175,9 @@ String errorReason(Object e) {
 /// await client.dispose();
 /// ```
 class OpenHumanClient {
-  OpenHumanClient();
+  /// [connection] is for tests that drive the socket with a fake.
+  OpenHumanClient({OpenHumanConnection? connection})
+      : _connection = connection ?? OpenHumanConnection();
 
   // ── Underlying connection ──────────────────────────────────────
 
@@ -183,7 +185,7 @@ class OpenHumanClient {
   ///
   /// All message sending is delegated to this connection's methods.
   /// The client layer never touches the WebSocket directly.
-  final OpenHumanConnection _connection = OpenHumanConnection();
+  final OpenHumanConnection _connection;
 
   // ── Subscriptions ──────────────────────────────────────────────
 
@@ -775,6 +777,24 @@ class OpenHumanClient {
       if (limit != null) 'limit=$limit',
     ].join('&');
     return _getJson('/v1/rooms/$roomId/messages${q.isEmpty ? '' : '?$q'}');
+  }
+
+  /// Room messages after [afterSeq] (oldest first), parsed. Used to fill
+  /// in what a dropped socket missed: `GET /v1/rooms/:id/messages?after_seq=`.
+  Future<List<HistoryMessage>> fetchRoomMessagesSince(
+    String roomId, {
+    int afterSeq = 0,
+    int limit = 200,
+  }) async {
+    final body =
+        await fetchRoomMessages(roomId, afterSeq: afterSeq, limit: limit);
+    final rows = (body['messages'] as List?) ?? const [];
+    final out = [
+      for (final r in rows.whereType<Map<String, dynamic>>())
+        HistoryMessage.fromRoomJson(r, roomId: roomId),
+    ];
+    out.sort((a, b) => (a.roomSeq ?? 0).compareTo(b.roomSeq ?? 0));
+    return out;
   }
 
   /// Post a message into a room (member): words, files already uploaded

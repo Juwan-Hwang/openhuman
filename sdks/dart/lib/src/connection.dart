@@ -25,7 +25,12 @@
 /// # Auto-Reconnect
 ///
 /// On unexpected disconnect, the connection automatically retries with
-/// exponential backoff: 1s, 2s, 4s, 8s, 16s, ... capped at 30s.
+/// exponential backoff: 1s, 2s, 4s, 8s, 16s, ... capped at 30s. The
+/// backoff only starts over once a connection has stayed up for 10s, so a
+/// link that keeps dropping right after connecting is not hammered.
+///
+/// There is only ever one socket: each attempt closes the previous one,
+/// and callbacks of a replaced socket are ignored.
 ///
 /// # Authentication
 ///
@@ -39,10 +44,12 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'capabilities.dart';
 import 'events.dart';
+import 'ws_transport.dart';
+
+export 'ws_transport.dart' show WsTransport, WsConnector;
 
 // ═════════════════════════════════════════════════════════════════
 //  Constants
@@ -63,6 +70,13 @@ const int _maxBackoffSeconds = 30;
 /// trigger a retry: the state sits at `connecting` indefinitely. The
 /// only way out is to give the handshake a deadline.
 const Duration _handshakeTimeout = Duration(seconds: 25);
+
+/// A connection that stays up this long counts as healthy: the next drop
+/// starts the backoff over at 1s.
+const Duration _stableAfter = Duration(seconds: 10);
+
+/// An attempt younger than this is not restarted by [OpenHumanConnection.reconnectNow].
+const Duration _freshAttempt = Duration(seconds: 5);
 
 // ═════════════════════════════════════════════════════════════════
 //  OpenHumanConnection
@@ -122,16 +136,43 @@ const Duration _handshakeTimeout = Duration(seconds: 25);
 /// Each message uses the corresponding `toWireJson()` method from
 /// `events.dart`.
 class OpenHumanConnection {
-  OpenHumanConnection();
+  /// [connector] opens the socket; tests pass a fake. [stableAfter] is how
+  /// long a connection must stay up before the backoff starts over.
+  OpenHumanConnection({
+    WsConnector? connector,
+    this.stableAfter = _stableAfter,
+  }) : _connector = connector ?? connectWebSocket;
+
+  final WsConnector _connector;
+
+  /// How long a connection has to stay up before a later drop is treated
+  /// as a fresh problem (backoff from 1s again) rather than the same one.
+  final Duration stableAfter;
 
   // ── Internal state ─────────────────────────────────────────────
 
-  WebSocketChannel? _channel;
+  /// The one socket this connection owns. There is never a second: every
+  /// new attempt closes the previous one first (see [_openSocket]).
+  WsTransport? _channel;
   StreamSubscription<dynamic>? _socketSub;
   Timer? _reconnectTimer;
 
   /// Deadline for the current handshake — see [_handshakeTimeout].
   Timer? _handshakeTimer;
+
+  /// Fires once the current connection has been up for [stableAfter].
+  Timer? _stableTimer;
+
+  /// Bumped for every socket opened. Callbacks of an older socket see a
+  /// different number and do nothing, so a socket that was replaced can
+  /// never schedule a reconnect that tears down its successor.
+  int _generation = 0;
+
+  /// When the current attempt was started (for [reconnectNow]).
+  DateTime? _attemptStartedAt;
+
+  /// When the current socket reached `connected` (for the drop log).
+  DateTime? _connectedAt;
 
   /// The URL we connected to (for reconnect).
   String? _url;
@@ -142,8 +183,13 @@ class OpenHumanConnection {
   /// Whether disconnect was user-initiated (suppresses reconnect).
   bool _userDisconnected = false;
 
-  /// Current reconnect attempt count (resets on successful connect).
+  /// Current reconnect attempt count. Starts over only once a connection
+  /// has stayed up for [stableAfter], so a link that drops every few
+  /// seconds backs off instead of hammering the server once a second.
   int _reconnectAttempts = 0;
+
+  /// Sockets opened since this object was made (diagnostics and tests).
+  int get socketsOpened => _generation;
 
   // ── Stream controllers ─────────────────────────────────────────
 
@@ -165,16 +211,6 @@ class OpenHumanConnection {
   /// Each event is an [OpenHumanEvent] parsed from the server's JSON
   /// text frame. The stream is a broadcast stream — multiple listeners
   /// can subscribe.
-  ///
-  /// Example:
-  /// ```dart
-  /// conn.events.listen((event) {
-  ///   if (event.eventType == 'message.received') {
-  ///     final data = MessageReceivedData.fromJson(event.data);
-  ///     print('Message from ${data.senderId}: ${data.text}');
-  ///   }
-  /// });
-  /// ```
   Stream<OpenHumanEvent> get events => _eventsController.stream;
 
   /// Stream of connection state changes.
@@ -187,6 +223,10 @@ class OpenHumanConnection {
   ///                 ↓
   ///            disconnected / error
   /// ```
+  ///
+  /// Every arrival at `connected` (first connect and each reconnect) is a
+  /// point where pushes may have been missed while no socket was open;
+  /// listeners refetch what they show from there.
   Stream<ConnectionState> get connectionState => _stateController.stream;
 
   /// The current connection state.
@@ -195,22 +235,12 @@ class OpenHumanConnection {
 
   // ── Connect / Disconnect ───────────────────────────────────────
 
-  /// Connect to the OpenHuman WebSocket server.
-  ///
-  /// The [apiKey] is sent as a query parameter (`?api_key=...`),
-  /// matching the server's `WsQuery` struct in `handler.rs`:
-  /// ```rust
-  /// pub struct WsQuery {
-  ///     pub api_key: Option<String>,
-  ///     pub token: Option<String>,
-  ///     pub authorization: Option<String>,
-  /// }
   /// Cached device token for mobile push notifications.
   String? _deviceToken;
 
   /// Connect to the OpenHuman WebSocket server.
   ///
-  /// Connects to [url] using [apiKey] for authentication, optionally
+  /// Connects to [url] using [apiKey] (sent as `?api_key=...`), optionally
   /// registering [deviceToken] for push notifications.
   ///
   /// ```dart
@@ -220,63 +250,98 @@ class OpenHumanConnection {
   /// On successful connection, the server sends a `session.connected`
   /// event which transitions the state to [ConnectionState.connected].
   ///
-  /// If the connection drops unexpectedly, auto-reconnect with
-  /// exponential backoff is attempted.
+  /// Calling it again with the same address and key while a connection
+  /// is already up or being made does nothing: two callers asking at the
+  /// same moment (startup and the app coming to the foreground) get the
+  /// one socket, not two racing each other. With different credentials
+  /// the old socket is closed first.
   Future<void> connect(String url, String apiKey, {String? deviceToken}) async {
+    final sameCreds = url == _url && apiKey == _apiKey;
+    final sameToken = deviceToken == null || deviceToken == _deviceToken;
+    if (sameCreds &&
+        sameToken &&
+        !_userDisconnected &&
+        (_currentState == ConnectionState.connected ||
+            _currentState == ConnectionState.connecting)) {
+      return;
+    }
     _url = url;
     _apiKey = apiKey;
-    _deviceToken = deviceToken;
+    _deviceToken = deviceToken ?? (sameCreds ? _deviceToken : null);
     _userDisconnected = false;
     _reconnectAttempts = 0;
 
     await _doConnect();
   }
 
-  /// Internal connect — establishes the WebSocket and sets up listeners.
+  /// Internal connect — closes whatever socket exists, then opens one.
   Future<void> _doConnect() async {
     assert(_url != null && _apiKey != null);
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _openSocket();
+  }
 
+  /// The single place a socket is opened.
+  void _openSocket() {
+    _teardownSocket();
+    final gen = ++_generation;
+    _attemptStartedAt = DateTime.now();
+    _connectedAt = null;
     _setState(ConnectionState.connecting);
 
     try {
       // Build the WebSocket URI with api_key and optional device_token query parameter.
       final uri = _buildWsUri(_url!, _apiKey!, deviceToken: _deviceToken);
 
-      _channel = WebSocketChannel.connect(uri);
+      final channel = _connector(uri);
+      _channel = channel;
 
-      // Listen for incoming JSON text frames.
-      _socketSub = _channel!.stream.listen(
+      _socketSub = channel.stream.listen(
         (data) {
+          if (gen != _generation) return;
           if (data is String) {
             _handleTextFrame(data);
           }
         },
         onError: (Object error) {
+          if (gen != _generation) return;
           _handleError(error);
         },
         onDone: () {
-          _handleDone();
+          if (gen != _generation) return;
+          _handleDone(channel);
         },
         cancelOnError: true,
       );
 
-      // Note: The state transitions to `connected` when the server
-      // sends the `session.connected` event, not immediately upon
-      // TCP/TLS handshake. However, if we're reconnecting, we reset
-      // the attempt counter here since the handshake succeeded.
-      _reconnectAttempts = 0;
-      _startHandshakeWatchdog();
+      // The state turns `connected` on `session.connected`, not on the
+      // TCP/TLS handshake; until then the handshake has a deadline.
+      _startHandshakeWatchdog(gen);
     } on Object catch (e) {
       _handleError(e);
     }
   }
 
-  /// Arms the handshake deadline, cleared once the server confirms.
-  void _startHandshakeWatchdog() {
+  /// Close the current socket (if any) and stop listening to it. Timers
+  /// that belong to it go with it.
+  void _teardownSocket() {
     _handshakeTimer?.cancel();
-    _handshakeTimer = Timer(_handshakeTimeout, _onHandshakeTimeout);
+    _handshakeTimer = null;
+    _stableTimer?.cancel();
+    _stableTimer = null;
+    final sub = _socketSub;
+    _socketSub = null;
+    unawaited(sub?.cancel());
+    _closeChannel();
+  }
+
+  /// Arms the handshake deadline, cleared once the server confirms.
+  void _startHandshakeWatchdog(int gen) {
+    _handshakeTimer?.cancel();
+    _handshakeTimer = Timer(_handshakeTimeout, () {
+      if (gen == _generation) _onHandshakeTimeout();
+    });
   }
 
   /// Called when `session.connected` never arrived.
@@ -284,18 +349,14 @@ class OpenHumanConnection {
   /// The socket is torn down rather than left open: a connection that
   /// looks alive but carries no traffic is worse than a closed one,
   /// because nothing downstream can tell the difference.
-  Future<void> _onHandshakeTimeout() async {
+  void _onHandshakeTimeout() {
     if (_userDisconnected || _currentState == ConnectionState.connected) {
       return;
     }
     print('[OpenHuman WS] handshake timed out after '
         '${_handshakeTimeout.inSeconds}s — retrying');
-
     _handshakeTimer = null;
-    unawaited(_socketSub?.cancel());
-    _socketSub = null;
-    _closeChannel();
-
+    _teardownSocket();
     _scheduleReconnect();
   }
 
@@ -309,7 +370,7 @@ class OpenHumanConnection {
     final ch = _channel;
     _channel = null;
     if (ch == null) return;
-    unawaited(ch.sink
+    unawaited(ch
         .close()
         .timeout(const Duration(seconds: 2), onTimeout: () {})
         .catchError((Object _) {}));
@@ -318,18 +379,22 @@ class OpenHumanConnection {
   /// Reconnect right away, skipping any backoff that is still counting
   /// down. Called when the app comes back to the foreground, and by the
   /// manual reconnect button.
+  ///
+  /// An attempt that started moments ago is left alone: closing it to
+  /// open an identical one only throws away a handshake that was about to
+  /// finish (the server then sees two sockets in the same second and one
+  /// dying at once).
   Future<void> reconnectNow() async {
     if (_url == null || _apiKey == null) return;
+    final started = _attemptStartedAt;
+    if (!_userDisconnected &&
+        _currentState == ConnectionState.connecting &&
+        started != null &&
+        DateTime.now().difference(started) < _freshAttempt) {
+      return;
+    }
     _userDisconnected = false;
-    _reconnectTimer?.cancel();
-    _reconnectTimer = null;
-    _handshakeTimer?.cancel();
-    _handshakeTimer = null;
     _reconnectAttempts = 0;
-    final sub = _socketSub;
-    _socketSub = null;
-    unawaited(sub?.cancel());
-    _closeChannel();
     await _doConnect();
   }
 
@@ -356,15 +421,10 @@ class OpenHumanConnection {
     _userDisconnected = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    _handshakeTimer?.cancel();
-    _handshakeTimer = null;
     _reconnectAttempts = 0;
-
-    unawaited(_socketSub?.cancel());
-    _socketSub = null;
-
-    _closeChannel();
-
+    // Callbacks still in flight for the old socket must not act.
+    _generation++;
+    _teardownSocket();
     _setState(ConnectionState.disconnected);
   }
 
@@ -384,7 +444,7 @@ class OpenHumanConnection {
       if (_currentState == ConnectionState.connecting) {
         _handshakeTimer?.cancel();
         _handshakeTimer = null;
-        _setState(ConnectionState.connected);
+        _onConnected();
       }
 
       final event = OpenHumanEvent.fromJson(json);
@@ -397,9 +457,23 @@ class OpenHumanConnection {
     }
   }
 
+  /// The server confirmed the session.
+  void _onConnected() {
+    _connectedAt = DateTime.now();
+    final gen = _generation;
+    _stableTimer?.cancel();
+    _stableTimer = Timer(stableAfter, () {
+      if (gen == _generation && _currentState == ConnectionState.connected) {
+        _reconnectAttempts = 0;
+      }
+    });
+    _setState(ConnectionState.connected);
+  }
+
   /// Handle a WebSocket error.
   void _handleError(Object error) {
-    print('[OpenHuman WS ERROR] $error');
+    print('[OpenHuman WS ERROR] $error ${_lifetime()}');
+    _teardownSocket();
     _setState(ConnectionState.error);
 
     if (!_userDisconnected) {
@@ -407,16 +481,33 @@ class OpenHumanConnection {
     }
   }
 
-  /// Handle WebSocket stream completion (server closed connection).
-  void _handleDone() {
-    print('[OpenHuman WS DONE] stream closed, userDisconnected=$_userDisconnected');
+  /// Handle WebSocket stream completion (server or network closed it).
+  void _handleDone(WsTransport channel) {
+    // The close code tells a clean close (1000/1001) from a dropped link
+    // (1006, or none): worth having in the log when a phone keeps
+    // reconnecting.
+    print('[OpenHuman WS DONE] code=${channel.closeCode} '
+        'reason=${channel.closeReason} ${_lifetime()} '
+        'userDisconnected=$_userDisconnected');
     if (_userDisconnected) {
       // disconnect() already set the state.
       return;
     }
-
+    _teardownSocket();
     // Unexpected close — attempt reconnect.
     _scheduleReconnect();
+  }
+
+  String _lifetime() {
+    final up = _connectedAt;
+    if (up != null) {
+      return 'after ${DateTime.now().difference(up).inMilliseconds}ms connected';
+    }
+    final started = _attemptStartedAt;
+    return started == null
+        ? ''
+        : 'before connecting '
+            '(${DateTime.now().difference(started).inMilliseconds}ms)';
   }
 
   // ── Auto-reconnect ────────────────────────────────────────────
@@ -440,14 +531,15 @@ class OpenHumanConnection {
     );
   }
 
+  /// The delay the next reconnect will wait, in seconds (tests).
+  int get nextBackoffSeconds => _reconnectAttempts < _backoffSeconds.length
+      ? _backoffSeconds[_reconnectAttempts]
+      : _maxBackoffSeconds;
+
   /// Attempt a reconnection.
   Future<void> _doReconnect() async {
+    _reconnectTimer = null;
     if (_userDisconnected) return;
-
-    unawaited(_socketSub?.cancel());
-    _socketSub = null;
-    _closeChannel();
-
     await _doConnect();
   }
 
@@ -456,7 +548,7 @@ class OpenHumanConnection {
   void _setState(ConnectionState state) {
     if (_currentState == state) return;
     _currentState = state;
-    _stateController.add(state);
+    if (!_stateController.isClosed) _stateController.add(state);
   }
 
   // ── Send: reply.send ───────────────────────────────────────────
@@ -611,7 +703,7 @@ class OpenHumanConnection {
         '(current state: $_currentState)',
       );
     }
-    channel.sink.add(jsonEncode(json));
+    channel.add(jsonEncode(json));
   }
 
   // ── Cleanup ────────────────────────────────────────────────────
@@ -621,8 +713,6 @@ class OpenHumanConnection {
   /// Call this when the connection is no longer needed to close
   /// the stream controllers and cancel timers.
   Future<void> dispose() async {
-    _handshakeTimer?.cancel();
-    _handshakeTimer = null;
     await disconnect();
     await _eventsController.close();
     await _stateController.close();
