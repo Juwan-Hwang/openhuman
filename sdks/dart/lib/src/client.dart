@@ -41,7 +41,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'attachments.dart';
@@ -49,6 +48,7 @@ import 'capabilities.dart';
 import 'connection.dart';
 import 'events.dart';
 import 'history.dart';
+import 'http_transport.dart';
 import 'workspace.dart';
 
 // ═════════════════════════════════════════════════════════════════
@@ -124,7 +124,7 @@ class ProfileUpdate {
 /// The server's reason in a failed request ("display_name is at most 40
 /// characters."), or the error's own text when there is none.
 String errorReason(Object e) {
-  final text = e is HttpException ? e.message : e.toString();
+  final text = e is OpenHumanHttpException ? e.message : e.toString();
   final at = text.indexOf('{');
   if (at >= 0) {
     try {
@@ -891,25 +891,21 @@ class OpenHumanClient {
     final key = _apiKey;
     if (base == null || key == null) return false;
 
-    final client = HttpClient();
     try {
-      final request = await client
-          .openUrl(method, Uri.parse('$base$path'))
-          .timeout(_httpTimeout);
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-      if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
-      }
-
-      final response = await request.close().timeout(_httpTimeout);
-      await response.drain<void>().timeout(_httpTimeout);
-      return response.statusCode >= 200 && response.statusCode < 300;
+      final r = await httpExchange(
+        method,
+        Uri.parse('$base$path'),
+        headers: {
+          'Authorization': 'Bearer $key',
+          if (body != null) 'Content-Type': 'application/json',
+        },
+        body: body == null ? null : utf8.encode(jsonEncode(body)),
+        timeout: _httpTimeout,
+      );
+      return r.$1 >= 200 && r.$1 < 300;
     } catch (e) {
       print('[OpenHuman] $method $path failed: $e');
       return false;
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -920,31 +916,29 @@ class OpenHumanClient {
       throw StateError('fetch called before connect()');
     }
 
-    final client = HttpClient();
-    try {
-      // Bounded: a request that never completes would leave the caller
-      // waiting forever with no error to report, and the caller is the
-      // thing that decides whether history ever appears.
-      final request =
-          await client.getUrl(Uri.parse('$base$path')).timeout(_httpTimeout);
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-      request.headers.contentType = ContentType.json;
-      final response = await request.close().timeout(_httpTimeout);
-      final text =
-          await response.transform(utf8.decoder).join().timeout(_httpTimeout);
-      if (response.statusCode != HttpStatus.ok) {
-        throw HttpException(
-          'GET $path failed with ${response.statusCode}: $text',
-          uri: Uri.parse('$base$path'),
-        );
-      }
-      final decoded = jsonDecode(text);
-      return decoded is Map<String, dynamic>
-          ? decoded
-          : <String, dynamic>{'data': decoded};
-    } finally {
-      client.close(force: true);
+    // Bounded: a request that never completes would leave the caller
+    // waiting forever with no error to report, and the caller is the
+    // thing that decides whether history ever appears.
+    final r = await httpExchange(
+      'GET',
+      Uri.parse('$base$path'),
+      headers: {
+        'Authorization': 'Bearer $key',
+        'Content-Type': 'application/json',
+      },
+      timeout: _httpTimeout,
+    );
+    final text = utf8.decode(r.$2, allowMalformed: true);
+    if (r.$1 != 200) {
+      throw OpenHumanHttpException(
+        'GET $path failed with ${r.$1}: $text',
+        uri: Uri.parse('$base$path'),
+      );
     }
+    final decoded = jsonDecode(text);
+    return decoded is Map<String, dynamic>
+        ? decoded
+        : <String, dynamic>{'data': decoded};
   }
 
   /// POST/PATCH with a JSON body that returns a decoded JSON object.
@@ -959,32 +953,27 @@ class OpenHumanClient {
       throw StateError('fetch called before connect()');
     }
 
-    final client = HttpClient();
-    try {
-      final request = await client
-          .openUrl(method, Uri.parse('$base$path'))
-          .timeout(_httpTimeout);
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-      request.headers.contentType = ContentType.json;
-      if (body != null) {
-        request.write(jsonEncode(body));
-      }
-      final response = await request.close().timeout(_httpTimeout);
-      final text =
-          await response.transform(utf8.decoder).join().timeout(_httpTimeout);
-      if (response.statusCode >= 400) {
-        throw HttpException(
-          '$method $path failed with ${response.statusCode}: $text',
-          uri: Uri.parse('$base$path'),
-        );
-      }
-      final decoded = jsonDecode(text);
-      return decoded is Map<String, dynamic>
-          ? decoded
-          : <String, dynamic>{'data': decoded};
-    } finally {
-      client.close(force: true);
+    final r = await httpExchange(
+      method,
+      Uri.parse('$base$path'),
+      headers: {
+        'Authorization': 'Bearer $key',
+        'Content-Type': 'application/json',
+      },
+      body: body == null ? null : utf8.encode(jsonEncode(body)),
+      timeout: _httpTimeout,
+    );
+    final text = utf8.decode(r.$2, allowMalformed: true);
+    if (r.$1 >= 400) {
+      throw OpenHumanHttpException(
+        '$method $path failed with ${r.$1}: $text',
+        uri: Uri.parse('$base$path'),
+      );
     }
+    final decoded = jsonDecode(text);
+    return decoded is Map<String, dynamic>
+        ? decoded
+        : <String, dynamic>{'data': decoded};
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -1079,7 +1068,7 @@ class OpenHumanClient {
       timeout: const Duration(minutes: 2),
     );
     if (r.$1 >= 400) {
-      throw HttpException(
+      throw OpenHumanHttpException(
         'POST /v1/me/avatar failed with ${r.$1}: ${utf8.decode(r.$2, allowMalformed: true)}',
       );
     }
@@ -1114,7 +1103,7 @@ class OpenHumanClient {
   Future<Uint8List> fileContent(String fileId) async {
     final r = await _request('GET', '/v1/files/$fileId/content');
     if (r.$1 != 200) {
-      throw HttpException('GET /v1/files/$fileId/content failed with ${r.$1}');
+      throw OpenHumanHttpException('GET /v1/files/$fileId/content failed with ${r.$1}');
     }
     return r.$2;
   }
@@ -1151,7 +1140,7 @@ class OpenHumanClient {
     );
     final j = _decodeObject(r.$2);
     if (r.$1 >= 400) {
-      throw HttpException('POST /v1/files failed with ${r.$1}: ${r.$2.length}');
+      throw OpenHumanHttpException('POST /v1/files failed with ${r.$1}: ${r.$2.length}');
     }
     return StoredFileInfo.fromJson(j);
   }
@@ -1270,49 +1259,26 @@ class OpenHumanClient {
     if (base == null || key == null) {
       throw StateError('fetch called before connect()');
     }
-    final client = HttpClient();
-    try {
-      final request = await client
-          .openUrl(method, Uri.parse('$base$path'))
-          .timeout(timeout);
-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
-      Uint8List? payload;
-      if (json != null) {
-        request.headers.contentType = ContentType.json;
-        payload = utf8.encode(jsonEncode(json));
-      } else if (body != null) {
-        request.headers.set(
-          HttpHeaders.contentTypeHeader,
-          contentType ?? 'application/octet-stream',
-        );
-        payload = body;
-      }
-      if (payload != null) {
-        if (onProgress == null) {
-          request.add(payload);
-        } else {
-          // In slices, flushed one at a time, so the caller can show how
-          // far the upload got.
-          request.contentLength = payload.length;
-          const slice = 64 * 1024;
-          onProgress(0, payload.length);
-          for (var i = 0; i < payload.length; i += slice) {
-            final end = i + slice < payload.length ? i + slice : payload.length;
-            request.add(Uint8List.sublistView(payload, i, end));
-            await request.flush().timeout(timeout);
-            onProgress(end, payload.length);
-          }
-        }
-      }
-      final response = await request.close().timeout(timeout);
-      final out = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(timeout)) {
-        out.add(chunk);
-      }
-      return (response.statusCode, out.takeBytes());
-    } finally {
-      client.close(force: true);
+    Uint8List? payload;
+    String? type;
+    if (json != null) {
+      type = 'application/json';
+      payload = utf8.encode(jsonEncode(json));
+    } else if (body != null) {
+      type = contentType ?? 'application/octet-stream';
+      payload = body;
     }
+    return httpExchange(
+      method,
+      Uri.parse('$base$path'),
+      headers: {
+        'Authorization': 'Bearer $key',
+        if (type != null) 'Content-Type': type,
+      },
+      body: payload,
+      timeout: timeout,
+      onProgress: onProgress,
+    );
   }
 
   /// Release all resources.
