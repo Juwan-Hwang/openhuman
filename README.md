@@ -1,8 +1,25 @@
 <div align="center">
 
+<img src="assets/brand/png/openhuman-appicon.png" alt="OpenHuman" width="128" height="128">
+
 # OpenHuman
 
-### Human-as-an-API Runtime
+**Human-as-an-API Runtime** — reach a real person from the tool you already work in.
+
+<p>
+  <a href="https://github.com/Juwan-Hwang/openhuman/releases"><img alt="Latest client release" src="https://img.shields.io/github/v/release/Juwan-Hwang/openhuman?filter=client-v*&display_name=tag&label=client&color=FF8A5C"></a>
+  <a href="https://github.com/Juwan-Hwang/openhuman/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Juwan-Hwang/openhuman/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white"></a>
+  <a href="https://github.com/Juwan-Hwang/openhuman/actions/workflows/client-release.yml"><img alt="Client release workflow" src="https://img.shields.io/github/actions/workflow/status/Juwan-Hwang/openhuman/client-release.yml?label=client%20release&logo=githubactions&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/Juwan-Hwang/openhuman?color=blue"></a>
+</p>
+<p>
+  <a href="server/"><img alt="Server: Rust + Axum" src="https://img.shields.io/badge/server-Rust%20%2B%20Axum-CE422B?logo=rust&logoColor=white"></a>
+  <a href="client/"><img alt="Client: Flutter" src="https://img.shields.io/badge/client-Flutter-02569B?logo=flutter&logoColor=white"></a>
+  <a href="sdks/dart/"><img alt="SDK: Dart" src="https://img.shields.io/badge/SDK-Dart-0175C2?logo=dart&logoColor=white"></a>
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20Web-16171C">
+</p>
+
+[What it is](#what-is-openhuman) · [Features](#features) · [Download](#download) · [Quick Start](#quick-start) · [API](#api-surface) · [Docs](docs/)
 
 </div>
 
@@ -10,48 +27,85 @@
 
 ## What is OpenHuman
 
-OpenHuman is **not** a chatbot, a digital human, an AI-replacement platform, or a local copilot approval tool.
+OpenHuman is **not** a chatbot, a digital human, an AI-replacement platform, or a local copilot approval tool. **There is no AI in this software.**
 
-OpenHuman is an open protocol and runtime that turns a **real human into a programmable API endpoint (Human-as-an-API)** — creating a **novel communication medium for the AI era**.
+OpenHuman is an open protocol and runtime that turns a **real human into a programmable API endpoint (Human-as-an-API)** — a new way to reach a person, straight from the tool you already have open.
 
 ### The Core Vision: two people, one conversation
 
-Everyone already has an AI tool open — an IDE, a CLI, a workspace like Trae, Cursor, WorkBuddy or Claude Code. OpenHuman lets that tool double as a **direct line to another person**.
+Everyone already has a tool open all day — an IDE, a CLI, a workspace like Trae, Cursor, WorkBuddy or Claude Code. OpenHuman lets that tool double as a **direct line to another person**. The tool is only the channel.
 
-You configure OpenHuman once in your own AI client (`Base URL` + `API Key` + `model: openhuman-human`). From then on it is just a conversation between two people:
+You configure OpenHuman once in your own tool (`Base URL` + `API Key` + `model: openhuman-human`). From then on it is just a conversation between two people:
 
-1. **You type.** You write to Alice exactly as you would write to a model — no new app, no leaving your workspace to open email, Slack or WeChat.
-2. **Your words arrive verbatim.** OpenHuman peels off the agent wrapper — system prompts, tool schemas, memory reminders — so Alice reads what *you* actually typed, not a token flood.
-3. **Alice answers.** Her client (desktop or mobile) receives it over WebSocket in real time, or by push notification when she is away, and she replies in her own words.
+1. **You type.** You write to Alice right where you already work — no new app, no leaving your workspace to open email, Slack or WeChat.
+2. **Your words arrive verbatim.** OpenHuman peels off the wrapper your tool adds — system prompts, tool schemas, memory reminders — so Alice reads what *you* actually typed, not a token flood.
+3. **Alice answers.** Her OpenHuman client (desktop or mobile) receives it over WebSocket in real time, or by push notification when she is away, and she replies in her own words.
 4. **Her reply streams back** into your window as it is written.
 
 There is no AI in the middle. Your tool is the transport; the person on the other end is a real human who answers for themselves.
 
-Because the ingress is plain OpenAI Chat Completions, the same endpoint also works one step removed — someone can have their agent dispatch a message on their behalf (*"ask Alice about the API design"*). What reaches Alice is still a person's request, and what comes back is still a person's answer.
+Because the ingress is plain OpenAI Chat Completions, any tool that speaks that format can be the channel. Whatever the tool, what reaches Alice is a person's message, and what comes back is a person's answer.
+
+> **A note on words.** Server code and docs say *agent* or *caller* for the person writing from their own tool, and *human* or *seat* for the person answering in the OpenHuman client. Both are people.
 
 ```
-You, in your own AI tool ──(OpenAI-compatible HTTP/SSE)──▶ OpenHuman Server
-                                                                  │
-                                                      (WebSocket + FCM push)
-                                                                  ▼
-                                                      Alice's OpenHuman client
-                                                        (desktop / mobile)
-     ◀────────────────────── her reply streams back ──────────────┘
+You, typing in your own tool ──(OpenAI-compatible HTTP/SSE)──▶ OpenHuman Server
+                                                                     │
+                                                         (WebSocket + FCM push)
+                                                                     ▼
+                                                         Alice's OpenHuman client
+                                                           (desktop / mobile)
+     ◀───────────────────────── her reply streams back ──────────────┘
 ```
 
-> **What OpenHuman is not**: it is not a chatbot, and it does not answer for you — nothing here generates a reply, every answer comes from a person. It is also not an approval gate for your own local agent, which can already talk to you in its own window. OpenHuman is the line to *someone else*.
+> **What OpenHuman is not**: it is not a chatbot, and it does not answer for you — nothing here generates a reply, every answer comes from a person. It is also not an approval gate for your own local tool, which can already talk to you in its own window. OpenHuman is the line to *someone else*.
+
+---
+
+## Features
+
+| | |
+|---|---|
+| 💬 **1:1 chats and group rooms** | Direct conversations, plus groups with invites, `@` mentions and speaking rules set by the owner |
+| 📎 **Files** | Upload and attach files (OpenAI/Anthropic Files API on the sender side); a file library in the client |
+| ⚡ **Real-time delivery** | WebSocket push to the client, Firebase Cloud Messaging when the receiver is offline, backlog drained on reconnect |
+| 🧹 **Protocol normalization** | The receiver sees the sender's words, not the wrapper their tool adds |
+| 🔑 **A key per person** | Each person who may reach you gets their own key — made by name, shown once, revoked alone |
+| 🗄️ **Persistence** | PostgreSQL in production, in-memory for local development |
+| 🖥️📱 **Every platform** | One Flutter client for Windows, macOS, Linux, Android, iOS and the web |
+| 🧩 **Dart SDK** | `sdks/dart` — build your own client or integration |
+
+---
+
+## Download
+
+Client installers are built by the [client release workflow](.github/workflows/client-release.yml) on every `client-v*` tag and published on the **[Releases page](https://github.com/Juwan-Hwang/openhuman/releases)**:
+
+| Platform | Asset |
+|---|---|
+| Windows | `OpenHuman-<version>-windows-x64.zip` |
+| macOS | `OpenHuman-<version>-macos.zip` |
+| Linux | `OpenHuman-<version>-linux-x64.tar.gz` |
+| Android | `OpenHuman-<version>-android-<abi>.apk` (arm64-v8a, armeabi-v7a, x86_64) |
+| Web | `OpenHuman-<version>-web.zip` |
+
+iOS / iPadOS is built in [CI](.github/workflows/ci.yml) without code signing; build it from `client/` to install on a device. See [`docs/client.md`](docs/client.md) for per-platform notes.
+
+### Hosted instance
+
+A live server runs at **`oh.juwanh.com`** — the client connects to `wss://oh.juwanh.com/ws`, and senders use `https://oh.juwanh.com/v1` as their Base URL. You need a key from whoever runs it.
 
 ---
 
 ## Protocol Normalization — the real differentiator
 
-External callers reach you from diverse agent ecosystems, each wrapping the message in massive system prompts, tool schemas, and environment dumps. **Humans cannot parse token floods the way an LLM can.**
+People reach you from many different tools, and each tool wraps their message in massive system prompts, tool schemas, and environment dumps. **Humans cannot parse token floods the way an LLM can.**
 
-OpenHuman's server core peels the agent wrapper off before the message reaches your screen, using real captured request fixtures for regression testing.
+OpenHuman's server core peels that wrapper off before the message reaches your screen, using real captured request fixtures for regression testing.
 
 Measured against a live deployment by replaying a **real WorkBuddy capture**:
 
-| Metric | Raw agent request | Rendered to the human |
+| Metric | Raw request from the tool | Rendered to the human |
 |---|---|---|
 | Whole request body | 199,861 chars (24 tools declared) | — |
 | Last user turn | 13,131 chars (`<system-reminder>`, identity files, memory reminders) | — |
@@ -67,7 +121,8 @@ Those real traffic captures live in `server/observations/` and are intentionally
 openhuman/
 ├── protocol/          # Protocol specification (language-agnostic)
 ├── server/            # Rust + Axum server core
-├── client/            # Flutter human-endpoint client
+├── client/            # Flutter client (Windows / macOS / Linux / Android / iOS / Web)
+├── cli/               # oh-seat terminal client for the answering seat (docs/seat-cli.md)
 ├── sdks/              # Official SDKs
 │   ├── dart/          # Dart SDK          — usable        (91 tests)
 │   ├── python/        # Python SDK        — not implemented (placeholder)
@@ -83,7 +138,7 @@ openhuman/
 
 - **Human as Endpoint** — the human is the actual participant, not an AI model.
 - **Protocol First** — the protocol and core runtime are UI-agnostic.
-- **Cognitive Protection** — clean human-readable text on the primary timeline; agent capability manifests are surfaced separately.
+- **Cognitive Protection** — clean human-readable text on the primary timeline; the sender's tool capability manifests are surfaced separately.
 - **Open Ecosystem** — the protocol is SDK-driven so third parties can build their own clients and integrations. In practice only the Dart SDK is implemented today; the Python, Rust and TypeScript directories are placeholders.
 
 ---
@@ -113,17 +168,19 @@ openhuman/
 | Multi-turn turns (`reply.send` → `end.turn`) | ✅ |
 | Tool-call return path (`tool_calls` → `role: tool`) | ✅ |
 | Agent capability discovery (HTTP `tools[]` + WS `capability.manifest`) | ✅ |
-| Protocol normalization for real agent wrappers | ✅ |
+| Protocol normalization for real tool wrappers | ✅ |
 | PostgreSQL persistence layer | ✅ |
 | Dart SDK — tests + changelog + CLI example | ✅ |
-| Flutter desktop client | ✅ |
+| Flutter client — desktop, mobile, web | ✅ |
+| Group rooms (invites, `@` mentions, speaking rules) | ✅ |
+| Files (upload, attach, file library) | ✅ |
 | FCM offline push | 📱 Android path configured |
 | Python / Rust / TypeScript SDKs | ❌ **not implemented** — placeholder directories, no code |
 | Async reply mode for non-streaming requests | ✅ `202` + `GET /v1/replies/{id}` |
 | Real tool calls (protocol `tool.invoke` → `tool_calls` array) | ✅ |
 | Per-conversation session isolation (`(agent, human, session)`) | ✅ |
 | API keys hashed with SHA-256 (no plaintext at rest) | ✅ |
-| Per-agent normalization (WorkBuddy / Trae / Claude Code) | ✅ envelope-aware, newest-turn-wins |
+| Per-tool normalization (WorkBuddy / Trae / Claude Code) | ✅ envelope-aware, newest-turn-wins |
 | Mock harness disabled by default | ✅ `mock_endpoints` feature or `OPENHUMAN_MOCK_ENDPOINTS=1` |
 | Resubmit tolerance | ✅ a resubmitted turn supersedes the open one (no `409`; the reply goes to the connection still listening) |
 | Kubernetes Helm production manifests | 🔜 |
@@ -191,35 +248,35 @@ flutter pub get
 flutter run -d windows
 ```
 
-For PostgreSQL persistence set `OPENHUMAN_BACKEND=postgres` and point `DATABASE_URL` at your database; see `server/.env.example`.
+For PostgreSQL persistence set `OPENHUMAN_BACKEND=postgres` and point `DATABASE_URL` at your database; see [`server/.env.example`](server/.env.example).
 
-See `docs/quickstart.md` for the full walkthrough including the Dart SDK example.
+See [`docs/quickstart.md`](docs/quickstart.md) for the full walkthrough including the Dart SDK example.
 
 ---
 
-## Configuring the Calling Agent
+## Configuring the Sender's Tool
 
-### Give the agent the largest context window it supports
+### Give the tool the largest context window it supports
 
 A human endpoint does not get faster or cheaper when you shrink context — it just loses history. An LLM summarizer can throw away earlier turns and still answer; **a human cannot**, because the thing being thrown away is the conversation itself. If the caller's client compacts mid-thread, the human on the other end silently loses what was said before the compaction, and the only recovery is someone pasting the context back by hand.
 
-Set the calling agent's context to the maximum your client and model offer — **1M or 2M tokens** where available — and turn off automatic compacting / summarization for sessions that talk to OpenHuman.
+Set the sender's tool context to the maximum your client and model offer — **1M or 2M tokens** where available — and turn off automatic compacting / summarization for sessions that talk to OpenHuman.
 
 | What to look for | Where it usually lives |
 |---|---|
 | Context window size | Model selector / "Max mode" / "long context" toggle, or `contextWindow` in the client's model config |
 | Auto-compact / auto-summarize | A "compact conversation" threshold, `/compact` automation, or a max-context setting that triggers summarization |
-| Max output tokens | Leave generous; a human reply is short, but the agent's own reasoning is not |
+| Max output tokens | Leave generous; a human reply is short, but the tool's own output is not |
 
 Practical notes:
 
-- **You are not paying the human's token cost.** The wrapper your agent sends is normalized away before delivery (199,861 chars in → 12 chars shown), so a big context costs you model tokens, not human attention.
+- **You are not paying the human's token cost.** The wrapper your tool sends is normalized away before delivery (199,861 chars in → 12 chars shown), so a big context costs you model tokens, not human attention.
 - **Prefer a new conversation over compaction.** When a thread gets long, start a fresh conversation id (below) rather than letting the client compress the old one in place. Human memory across turns is preserved server-side per conversation; compaction is the thing that breaks it.
 - **Verify after changing settings.** Send one long multi-turn thread and confirm the human still sees the earlier turns verbatim.
 
 ### Keep conversations separate
 
-Every request is scoped by a three-part key: **(agent, human, session)**. Two different chat windows or two different agents that share one key get one shared conversation; give them different keys and they are isolated, with independent history.
+Every request is scoped by a three-part key: **(agent, human, session)**. Two different chat windows or two different tools that share one key get one shared conversation; give them different keys and they are isolated, with independent history.
 
 The session key is resolved in this order — first match wins:
 
@@ -271,7 +328,7 @@ Client → server: `reply.send` (carries an optional `invocation_id` to complete
 
 The `tool.invoke` event is what produces a real `tool_calls` array on the OpenAI side — the `tool_id` becomes the function name and `invocation_id` becomes the OpenAI call id, so the client can match the `role: tool` result back to the original call.
 
-The full wire specification is in `docs/protocol.md` and `protocol/`. The server's environment settings are in `docs/server-env.md`, and the places its OpenAI-compatible API knowingly departs from OpenAI are in `docs/openai-differences.md`.
+The full wire specification is in [`docs/protocol.md`](docs/protocol.md) and [`protocol/`](protocol/). The server's environment settings are in [`docs/server-env.md`](docs/server-env.md), and the places its OpenAI-compatible API knowingly departs from OpenAI are in [`docs/openai-differences.md`](docs/openai-differences.md).
 
 ---
 
@@ -281,7 +338,7 @@ The full wire specification is in `docs/protocol.md` and `protocol/`. The server
 
 | Script | Purpose |
 |---|---|
-| `e2e_live_demo.py` | Full loop: agent request → human WS reply → SSE chunks → `[DONE]` |
+| `e2e_live_demo.py` | Full loop: sender's request → human WS reply → SSE chunks → `[DONE]` |
 | `e2e_normalization_probe.py` | Replays a real capture to verify what the human actually receives |
 | `e2e_size_threshold.py` | Sweeps payload sizes to confirm delivery headroom |
 | `e2e_async_toolcall_isolation.py` | Live probe for the three interop fixes: async mode, real WS `tool.invoke` → `tool_calls`, and per-conversation isolation |
@@ -297,7 +354,7 @@ python e2e_async_toolcall_isolation.py          # 17 checks
 python e2e_async_toolcall_isolation.py http://127.0.0.1:8080 ws://127.0.0.1:8080
 ```
 
-A typical verified round trip completes in about **5 seconds**, including the offline→online drain path: with nobody connected, the server keeps the turn alive and tells the caller the human is offline, then flushes the backlog the moment a device connects.
+A typical verified round trip completes in about **5 seconds**, including the offline→online drain path: with nobody connected, the server keeps the turn alive and tells the sender the receiver is offline, then flushes the backlog the moment a device connects.
 
 ---
 
