@@ -393,14 +393,17 @@ class OpenHumanClient {
   /// `event.eventType` and forwards the parsed payload to the
   /// corresponding typed stream controller.
   void _dispatchEvent(OpenHumanEvent event) {
+    // Who I am is settled before anyone hears of the session: a listener
+    // reading [currentHuman] on the raw `session.connected` must find it.
+    if (event.eventType == 'session.connected') _handleSessionConnected(event);
+
     // Always forward to the raw events stream.
     _rawEventsController.add(event);
 
     // Classify by event type and dispatch to typed streams.
     switch (EventTypeX.fromWireName(event.eventType)) {
       case EventType.sessionConnected:
-        _handleSessionConnected(event);
-        break;
+        break; // handled above, before the raw event went out
       case EventType.messageReceived:
         _handleMessageReceived(event);
         break;

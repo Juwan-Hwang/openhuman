@@ -6,6 +6,8 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
 
@@ -56,12 +58,19 @@ class MyProfileNotifier extends StateNotifier<oh.HumanProfile?> {
   /// Read the profile from the server. Failures keep what is known: the
   /// session greeting already carries the name.
   Future<void> load() async {
+    oh.HumanProfile p;
     try {
-      final p = await _ref.read(openHumanClientProvider).getMe();
-      _adopt(p);
-    } catch (_) {
-      // An older server has no /v1/me; the session name still shows.
+      p = await _ref.read(openHumanClientProvider).getMe();
+    } catch (e) {
+      // An older server has no /v1/me; the session name still shows (and
+      // currentHumanProvider is seeded from the SDK's session, so a failed
+      // read here no longer leaves the console not knowing who it is).
+      debugPrint('[Profile] /v1/me failed: $e');
+      return;
     }
+    // Outside the try: a failure to publish must not pass for a failed
+    // fetch and vanish.
+    if (mounted) _adopt(p);
   }
 
   /// Save a new name and title. Throws with the server's reason.
@@ -115,6 +124,7 @@ class MyProfileNotifier extends StateNotifier<oh.HumanProfile?> {
     );
     final current = _ref.read(currentHumanProvider);
     if (current == null ||
+        current.id != p.id ||
         current.displayName != p.displayName ||
         current.avatarUrl != p.avatarUrl) {
       _ref.read(currentHumanProvider.notifier).state = oh.HumanSession(

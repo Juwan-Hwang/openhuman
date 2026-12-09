@@ -335,7 +335,7 @@ class _RoomDetailsState extends ConsumerState<_RoomDetails> {
     final info = widget.info;
     final roomAsync = ref.watch(roomInfoProvider(info.id));
     final isOwner = ref.watch(roomOwnershipProvider(info.id));
-    final me = ref.watch(currentHumanProvider)?.id;
+    final me = ref.watch(myIdProvider);
     final room = roomAsync.valueOrNull;
     final members = ((room?['members'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()

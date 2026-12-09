@@ -40,8 +40,21 @@ final connectionStateProvider =
 //  Current human identity
 // ═══════════════════════════════════════════════════════════════
 
+/// The signed-in human. Seeded from the SDK: on a first launch the
+/// `session.connected` greeting arrives while the sign-in screen is up,
+/// before anything that listens for it exists, so the session the SDK
+/// already holds is the starting value. Kept current by the chat
+/// controller (each `session.connected`) and the profile (`/v1/me`).
 final currentHumanProvider = StateProvider<oh.HumanSession?>((ref) {
-  return null;
+  return ref.read(openHumanClientProvider).currentHuman;
+});
+
+/// My participant id for every "is this me" check (owner controls, my
+/// own member row, my own messages): the published identity, else the
+/// session the SDK holds.
+final myIdProvider = Provider<String?>((ref) {
+  return ref.watch(currentHumanProvider)?.id ??
+      ref.read(openHumanClientProvider).currentHuman?.id;
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -480,7 +493,7 @@ String? memberId(Map<String, dynamic> m) =>
 final roomOwnershipProvider = Provider.family<bool, String>((ref, roomId) {
   final room = ref.watch(roomInfoProvider(roomId)).valueOrNull;
   if (room == null) return false;
-  final me = ref.watch(currentHumanProvider)?.id;
+  final me = ref.watch(myIdProvider);
   if (me == null) return false;
   final members = (room['members'] as List?) ?? const [];
   return members.whereType<Map<String, dynamic>>().any(
@@ -1366,7 +1379,8 @@ class TrashListNotifier extends StateNotifier<TrashListState> {
   /// This is the one place that decides the semantics; change it here.
   Future<TrashedRoomRemoval?> trashedRoomRemoval(String roomId) async {
     final client = _ref.read(openHumanClientProvider);
-    final me = _ref.read(currentHumanProvider)?.id ?? client.currentHuman?.id;
+    // The same "me" the owner controls use (roomOwnershipProvider).
+    final me = _ref.read(myIdProvider);
     try {
       final room = await client.getRoom(roomId);
       final members = ((room['members'] as List?) ?? const [])

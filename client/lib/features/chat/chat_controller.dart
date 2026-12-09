@@ -120,7 +120,21 @@ class ChatController extends StateNotifier<List<types.Message>> {
   void _init() {
     final client = _ref.read(openHumanClientProvider);
     final me = client.currentHuman ?? _ref.read(currentHumanProvider);
-    if (me != null) _humanUser = humanSessionToUser(me);
+    if (me != null) {
+      _humanUser = humanSessionToUser(me);
+      // The greeting came before this controller existed (first launch:
+      // it arrives on the sign-in screen). Publish what the SDK holds so
+      // "is this me" works without waiting for the next reconnect. After
+      // this provider's build, which may not modify another provider.
+      if (client.currentHuman != null) {
+        scheduleMicrotask(() {
+          if (_ref.read(currentHumanProvider) == null) {
+            _ref.read(currentHumanProvider.notifier).state =
+                client.currentHuman;
+          }
+        });
+      }
+    }
     // Stored files in the timeline are read with my own key.
     FilesIo.fetchStored = client.fileContent;
 
