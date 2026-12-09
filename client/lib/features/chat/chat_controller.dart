@@ -86,6 +86,19 @@ class ChatController extends StateNotifier<List<types.Message>> {
 
   bool _historyLoaded = false;
 
+  /// Whether a connection has been seen before: every later arrival at
+  /// `connected` is a reconnect, after which missed messages are fetched.
+  bool _connectedOnce = false;
+
+  /// The newest room_seq seen per room, to spot a push that skipped some.
+  final oh.RoomSeqTracker _seq = oh.RoomSeqTracker();
+
+  /// room_seq of a room message, seen on its raw event, by message id.
+  final Map<String, int> _rawSeq = {};
+
+  /// Conversations being filled in right now (one fetch each at a time).
+  final Set<String> _filling = {};
+
   types.User _humanUser = const types.User(id: 'unknown');
   types.User get humanUser => _humanUser;
 
@@ -136,6 +149,10 @@ class ChatController extends StateNotifier<List<types.Message>> {
     _connSub = client.connectionState.listen((connState) {
       if (connState == oh.ConnectionState.connected) {
         unawaited(_loadHistory());
+        // A reconnect: whatever was pushed while no socket was open (or
+        // lost with the old one) is only on the server now.
+        if (_connectedOnce) unawaited(catchUp());
+        _connectedOnce = true;
       } else if (connState == oh.ConnectionState.reconnecting ||
           connState == oh.ConnectionState.disconnected ||
           connState == oh.ConnectionState.error) {
@@ -146,8 +163,154 @@ class ChatController extends StateNotifier<List<types.Message>> {
     });
 
     if (client.currentState == oh.ConnectionState.connected) {
+      _connectedOnce = true;
       unawaited(_loadHistory());
     }
+  }
+
+  /// Fetch what may have been missed in the open conversation and in
+  /// every room already loaded here, and merge it in.
+  Future<void> catchUp() async {
+    final active = _ref.read(activeConversationIdProvider);
+    final ids = <String>{
+      if (active != null) active,
+      for (final e in _byConversation.entries)
+        if (e.value.isNotEmpty && _isGroup(e.key)) e.key,
+    };
+    await Future.wait(ids.take(12).map((id) => backfill(id)));
+  }
+
+  /// Fill in [conversationId] from the server: a room after the newest
+  /// seq seen (or [afterSeq]), a 1:1 from its recent history. Messages
+  /// already shown are skipped, so this is safe to call any time.
+  Future<void> backfill(String conversationId, {int? afterSeq}) async {
+    if (!_filling.add(conversationId)) return;
+    final client = _ref.read(openHumanClientProvider);
+    try {
+      List<oh.HistoryMessage> got;
+      final after = afterSeq ?? _seq.lastSeen(conversationId);
+      if (_isGroup(conversationId) && after != null) {
+        try {
+          got = await client.fetchRoomMessagesSince(
+            conversationId,
+            afterSeq: after,
+          );
+        } catch (_) {
+          got = await client.fetchMessages(conversationId);
+        }
+      } else {
+        got = await client.fetchMessages(conversationId);
+      }
+      if (!mounted) return;
+      _merge(conversationId, got);
+    } catch (e) {
+      debugPrint('[Chat] backfill of $conversationId failed: $e');
+    } finally {
+      _filling.remove(conversationId);
+    }
+  }
+
+  /// Put history messages that are not on screen yet into place.
+  void _merge(String conversationId, List<oh.HistoryMessage> got) {
+    if (got.isEmpty) return;
+    final bucket = _byConversation.putIfAbsent(conversationId, () => []);
+    final me = _humanUser.id;
+    oh.HistoryMessage? newest;
+    var missed = 0;
+    for (final m in got) {
+      final seq = m.roomSeq;
+      if (seq != null) _seq.observe(conversationId, seq);
+      if (_shown(bucket, m.id)) continue;
+      final mine = m.senderId == me;
+      if (mine && _adoptEcho(bucket, _asReceived(m), m.attachments)) {
+        continue;
+      }
+      if (mine) {
+        // My own words, still drawn as a local copy: the server's copy
+        // replaces it.
+        final local = bucket.indexWhere(
+          (x) =>
+              x.id.startsWith('outgoing_') &&
+              x is types.TextMessage &&
+              x.text == m.text,
+        );
+        if (local >= 0) bucket.removeAt(local);
+      }
+      var built = historyMessageToMessages(m, humanUser: _humanUser);
+      if (seq != null) {
+        built = [
+          for (final b in built)
+            b.copyWith(metadata: {...?b.metadata, kRoomSeq: seq}),
+        ];
+      }
+      _insertOrdered(bucket, built, seq: seq, at: m.createdAt);
+      // History comes oldest first: the last one added is the newest.
+      newest = m;
+      if (!mine) missed++;
+    }
+    if (newest == null) return;
+    _publish(conversationId);
+    final list = _ref.read(conversationListProvider.notifier);
+    list.applyLastMessage(conversationId, newest, me: me);
+    if (missed > 0 &&
+        _ref.read(activeConversationIdProvider) != conversationId) {
+      list.addUnread(conversationId, missed);
+    }
+  }
+
+  /// Whether a message (or one of its parts, or my echo of it) is shown.
+  bool _shown(List<types.Message> bucket, String id) => bucket.any(
+        (x) =>
+            x.id == id ||
+            x.id.startsWith('$id-') ||
+            x.metadata?[kEcho] == id,
+      );
+
+  oh.MessageReceivedData _asReceived(oh.HistoryMessage m) =>
+      oh.MessageReceivedData(
+        conversationId: m.conversationId,
+        messageId: m.id,
+        senderId: m.senderId,
+        senderType: m.senderType,
+        senderName: m.senderName,
+        text: m.text,
+        images: m.images,
+      );
+
+  /// Insert [parts] (one message, oldest part first) into the newest-first
+  /// [bucket] where it belongs: by room_seq when the room has them,
+  /// otherwise by time.
+  void _insertOrdered(
+    List<types.Message> bucket,
+    List<types.Message> parts, {
+    int? seq,
+    DateTime? at,
+  }) {
+    int? seqOf(types.Message x) {
+      final v = x.metadata?[kRoomSeq];
+      return v is int ? v : null;
+    }
+
+    var i = -1;
+    if (seq != null) {
+      i = bucket.indexWhere((x) {
+        final s = seqOf(x);
+        return s != null && s < seq;
+      });
+      if (i < 0) {
+        final lastNewer = bucket.lastIndexWhere((x) {
+          final s = seqOf(x);
+          return s != null && s > seq;
+        });
+        if (lastNewer >= 0) i = lastNewer + 1;
+      }
+    }
+    if (i < 0) {
+      final t = (at ?? DateTime.now()).millisecondsSinceEpoch;
+      i = bucket.indexWhere((x) => (x.createdAt ?? 0) < t);
+      if (i < 0) i = bucket.length;
+    }
+    bucket.insertAll(i, parts.reversed);
   }
 
   Future<void> _loadHistory() async {
@@ -182,10 +345,16 @@ class ChatController extends StateNotifier<List<types.Message>> {
       final bucket = _byConversation.putIfAbsent(conversationId, () => []);
       if (bucket.isNotEmpty) return;
       for (final m in messages) {
-        bucket.insertAll(
-          0,
-          historyMessageToMessages(m, humanUser: _humanUser).reversed,
-        );
+        final seq = m.roomSeq;
+        if (seq != null) _seq.observe(conversationId, seq);
+        var built = historyMessageToMessages(m, humanUser: _humanUser);
+        if (seq != null) {
+          built = [
+            for (final b in built)
+              b.copyWith(metadata: {...?b.metadata, kRoomSeq: seq}),
+          ];
+        }
+        bucket.insertAll(0, built.reversed);
       }
       _publish(conversationId);
       // The open conversation and its row must agree on whose turn it is.
@@ -224,6 +393,16 @@ class ChatController extends StateNotifier<List<types.Message>> {
         if (r is Map<String, dynamic> && id is String) _requests[id] = r;
         final files = oh.attachmentsIn(event.data);
         if (files.isNotEmpty && id is String) _rawFiles[id] = files;
+        final seq = event.data['room_seq'];
+        if (seq is int && id is String) {
+          _rawSeq[id] = seq;
+          // Arrived more than one past the last seen: the ones between
+          // went out while this device had no socket. Fetch them.
+          final gap = _seq.observe(event.conversationId, seq);
+          if (gap != null) {
+            unawaited(backfill(event.conversationId, afterSeq: gap));
+          }
+        }
       case 'reply.delivered':
         _onReplyDelivered(
           event.conversationId,
@@ -292,19 +471,22 @@ class ChatController extends StateNotifier<List<types.Message>> {
 
   void _onMessageReceived(oh.MessageReceivedData data) {
     final files = _rawFiles.remove(data.messageId) ?? const [];
-    final messages = messageReceivedToMessages(
+    final seq = _rawSeq.remove(data.messageId);
+    var messages = messageReceivedToMessages(
       data,
       eventTimestamp: DateTime.now(),
       humanUser: _humanUser,
       request: _requests.remove(data.messageId),
       files: files,
     );
-    final bucket = _byConversation.putIfAbsent(data.conversationId, () => []);
-    if (bucket.any(
-      (m) => m.id == data.messageId || m.metadata?[kEcho] == data.messageId,
-    )) {
-      return;
+    if (seq != null) {
+      messages = [
+        for (final m in messages)
+          m.copyWith(metadata: {...?m.metadata, kRoomSeq: seq}),
+      ];
     }
+    final bucket = _byConversation.putIfAbsent(data.conversationId, () => []);
+    if (_shown(bucket, data.messageId)) return;
 
     final mine = data.senderId == _humanUser.id;
     if (mine && _adoptEcho(bucket, data, files)) {
@@ -337,7 +519,12 @@ class ChatController extends StateNotifier<List<types.Message>> {
       }
     }
 
-    bucket.insertAll(0, messages.reversed);
+    if (seq != null) {
+      // In room-log order, in case missed ones were filled in meanwhile.
+      _insertOrdered(bucket, messages, seq: seq);
+    } else {
+      bucket.insertAll(0, messages.reversed);
+    }
 
     final active = _ref.read(activeConversationIdProvider);
     if (active == null) {

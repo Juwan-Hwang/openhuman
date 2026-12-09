@@ -53,6 +53,10 @@ const kToolDraft = 'toolDraft';
 /// Metadata key: the stored file (`file-…`) an attachment shows.
 const kStoredFile = 'storedFile';
 
+/// Metadata key: a room message's place in the room log (`room_seq`),
+/// which orders the timeline when missed messages are filled in.
+const kRoomSeq = 'roomSeq';
+
 types.User _author(String id, String? name, types.User me) => id == me.id
     ? me
     : types.User(id: id, firstName: name ?? id, role: types.Role.user);

@@ -516,6 +516,10 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
                   ))) {
         return;
       }
+      // A conversation this list has never seen (someone started a new
+      // chat): show it at once from the message, and ask the server for
+      // the list again so the row gets its real name and kind.
+      if (existing == null) _refreshSoon();
       final c = existing ??
           ConversationInfo(
             id: data.conversationId,
@@ -544,7 +548,9 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     _rawSub = client.rawEvents.listen((e) {
       if (e.eventType == 'conversation.started') {
         // A new chat from someone: make sure the list knows it.
-        if (!state.entries.any((c) => c.id == e.conversationId)) retry();
+        if (!state.entries.any((c) => c.id == e.conversationId)) {
+          _refreshSoon();
+        }
         return;
       }
       if (e.eventType.startsWith('room.member_')) {
@@ -580,11 +586,54 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     _connSub = client.connectionState.listen((connState) {
       if (connState == oh.ConnectionState.connected) {
         _populateFromHistory();
+      } else if (connState == oh.ConnectionState.reconnecting ||
+          connState == oh.ConnectionState.error) {
+        // Fetch the list again on the next connection: conversations
+        // started while the socket was down were never pushed here.
+        _populated = false;
       }
     });
     if (client.currentState == oh.ConnectionState.connected) {
       _populateFromHistory();
     }
+  }
+
+  Timer? _refreshTimer;
+
+  /// Fetch the list again shortly. Several unknown messages in a burst
+  /// share one fetch; one already running is followed by another so the
+  /// newest conversation is not missed.
+  void _refreshSoon() {
+    if (_refreshTimer?.isActive ?? false) return;
+    _refreshTimer = Timer(const Duration(milliseconds: 300), () async {
+      if (!mounted) return;
+      if (_loading) {
+        _refreshPending = true;
+        return;
+      }
+      await refresh();
+    });
+  }
+
+  bool _refreshPending = false;
+
+  /// Fetch the list again without showing the loading state over rows
+  /// that are already there.
+  Future<void> refresh() async {
+    if (_loading) {
+      _refreshPending = true;
+      return;
+    }
+    _populated = false;
+    await _populateFromHistory(quiet: true);
+  }
+
+  /// Missed messages were filled in for a row I am not looking at.
+  void addUnread(String id, int count) {
+    final c = state.entries.where((c) => c.id == id).firstOrNull;
+    if (c == null || count <= 0) return;
+    c.unread += count;
+    state = state.copyWith(entries: [...state.entries]);
   }
 
   final Ref _ref;
@@ -726,11 +775,15 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
   ///
   /// Entries already carrying a live message keep their preview; entries
   /// the history does not know about (brand-new conversations) survive.
-  Future<void> _populateFromHistory() async {
+  Future<void> _populateFromHistory({bool quiet = false}) async {
     if (_populated || _loading) return;
     _populated = true;
     _loading = true;
-    _setStatus(ConversationListStatus.loading);
+    // A refresh over a list already on screen stays silent: the rows do
+    // not blink into a spinner on every reconnect.
+    if (!quiet || state.entries.isEmpty) {
+      _setStatus(ConversationListStatus.loading);
+    }
 
     try {
       final client = _ref.read(openHumanClientProvider);
@@ -793,6 +846,10 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
       );
     } finally {
       _loading = false;
+      if (_refreshPending && mounted) {
+        _refreshPending = false;
+        unawaited(refresh());
+      }
     }
   }
 
@@ -1060,6 +1117,7 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     _msgSub.cancel();
     _connSub.cancel();
     _rawSub.cancel();
+    _refreshTimer?.cancel();
     _dissolvedSub.cancel();
     _activeSub?.close();
     super.dispose();
