@@ -552,7 +552,7 @@ fn client_from_user_agent(headers: &HeaderMap) -> Option<String> {
 /// A request offering exactly one tool and forcing the model to call it
 /// (`tool_choice` "required" or naming it): a structured side call, such as
 /// Grok's `session_title`. Returns the tool's name and required parameters.
-fn forced_tool(req: &ChatCompletionRequest) -> Option<(String, Vec<String>)> {
+pub(crate) fn forced_tool(req: &ChatCompletionRequest) -> Option<(String, Vec<String>)> {
     let tools = req.tools.as_ref()?.as_array()?;
     if tools.len() != 1 {
         return None;
@@ -1426,6 +1426,21 @@ pub async fn chat_completions(
         .and_then(|m| m.pointer(&format!("/{TASK_KEY}/session")))
         .is_some();
     let auxiliary = !session_task && (task.is_some() || is_auxiliary_request(&req));
+
+    // A side call the caller's tool made on its own (a session title, an
+    // input suggestion) was never typed by anyone: it must not reach a
+    // person as a conversation. Answer it here, deterministically, with no
+    // model involved (see `auxiliary.rs`). Only an agent seat that is the
+    // sole responder still receives it, since a seat reads the output
+    // contract and answers in the caller's shape. A side call it does not
+    // recognise is still delivered, in its own conversation.
+    if auxiliary
+        && task.is_none()
+        && crate::api::auxiliary::local_kind(&req).is_some()
+        && !aux_goes_to_seat(&app, &principal.human.id).await
+    {
+        return crate::api::auxiliary::respond(req);
+    }
     let tokenizer = headers
         .get("x-openhuman-tokenizer")
         .and_then(|v| v.to_str().ok())
@@ -2181,6 +2196,17 @@ pub(crate) fn is_connection_probe(req: &ChatCompletionRequest) -> bool {
     turns.len() == 1
         && turns[0].role == ChatRole::User
         && turns[0].content.to_text().trim() == "Reply with OK."
+}
+
+/// Whether an auxiliary request goes to an agent seat rather than being
+/// answered locally: only when no person's device is attached and a seat is
+/// (or was a moment ago, between its polls).
+async fn aux_goes_to_seat(app: &AppState, human_id: &str) -> bool {
+    if app.connections.is_online(human_id).await {
+        !app.connections.has_human_device(human_id).await
+    } else {
+        crate::seat::seat_recently_detached(human_id)
+    }
 }
 
 pub(crate) fn handle_meta_request(req: ChatCompletionRequest, purpose: &str) -> Response {

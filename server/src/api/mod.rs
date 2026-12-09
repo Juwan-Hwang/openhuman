@@ -8,6 +8,7 @@ pub mod adapters;
 pub mod agents;
 pub mod assistants;
 pub mod audio;
+pub mod auxiliary;
 pub mod batches;
 pub mod chatkit;
 pub mod completions;

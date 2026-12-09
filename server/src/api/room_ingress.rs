@@ -130,7 +130,7 @@ pub async fn room_chat_completions(
         return handle_meta_request(req, agent_purpose);
     }
     if is_auxiliary_request(&req) {
-        return handle_meta_request(req, "auxiliary");
+        return crate::api::auxiliary::respond(req);
     }
 
     let profile = AgentProfile::extract(&headers, &req, &principal.agent.id);
