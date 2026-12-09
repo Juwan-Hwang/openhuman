@@ -2279,3 +2279,143 @@ async fn room_pushes_and_history_carry_room_seq_for_gap_fill() {
         .collect();
     assert_eq!(hseqs, vec![1, 2]);
 }
+
+// ════════════════════════════════════════════════════════════
+// WorkBuddy in a room (2026-12-09, 群聊1)
+// ════════════════════════════════════════════════════════════
+
+const WB_UA: &str = "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0";
+const WB_ABORTED: &str = "<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running background tasks may still be running in the background. If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>";
+
+fn wb_query(text: &str) -> serde_json::Value {
+    serde_json::json!({"role":"user","content":[{"type":"text","text": format!(
+        "<system-reminder data-role=\"additional-data\">\n<current_time>\nnow\n</current_time>\n</system-reminder>\n<user_query>{text}</user_query>"
+    )}]})
+}
+
+fn wb_context() -> serde_json::Value {
+    serde_json::json!({"role":"user","content":[{"type":"text","text":
+        "<system-reminder data-role=\"user-context\">\n<user_info>\nOS Version: win32\n</user_info>\n</system-reminder>"}]})
+}
+
+/// Send one WorkBuddy conversation request the way it does in a room
+/// (streaming, tools declared) and leave it open in the background: in
+/// the unsegmented mode the stream only ends on end.turn / idle release.
+fn wb_open(addr: std::net::SocketAddr, room: String, key: String, messages: serde_json::Value) {
+    tokio::spawn(async move {
+        let sent = http()
+            .post(format!("http://{}/rooms/{}/v1/chat/completions", addr, room))
+            .bearer_auth(&key)
+            .header("user-agent", WB_UA)
+            .header("x-agent-purpose", "conversation")
+            .json(&serde_json::json!({
+                "model": "群聊1", "stream": true,
+                "stream_options": {"include_usage": true},
+                "messages": messages,
+                "tools": [{"type":"function","function":{"name":"execute_command","description":"run","parameters":{"type":"object","properties":{}}}}],
+            }))
+            .send()
+            .await;
+        if let Ok(r) = sent {
+            let _ = r.bytes().await;
+        }
+    });
+}
+
+async fn wait_for_log(
+    addr: &std::net::SocketAddr,
+    room: &str,
+    n: usize,
+    within: std::time::Duration,
+) -> Vec<String> {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        let texts: Vec<String> = room_log(addr, DEMO_KEY, room)
+            .await
+            .iter()
+            .map(|m| m["text"].as_str().unwrap_or("").to_string())
+            .collect();
+        if texts.len() >= n || std::time::Instant::now() >= deadline {
+            return texts;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// The first thing a WorkBuddy session says in a room posts at once, even
+/// right after its title side call; when the person stops it and sends
+/// the same words again, the room gets them once and never the stop
+/// notice.
+#[tokio::test]
+async fn workbuddy_first_room_message_posts_at_once_and_resend_is_clean() {
+    std::env::set_var("OPENHUMAN_ROOM_UNSEGMENTED_CLIENTS", "workbuddy");
+    let (_app, addr) = app_with_humans(&[]).await;
+    let room = create_room(&addr, DEMO_KEY, "群聊1").await;
+    let key = mint_caller_key(&addr, DEMO_KEY, &room, "workbuddy").await;
+
+    // WorkBuddy's title call comes first: answered on the spot, no log.
+    let res = http()
+        .post(format!("http://{}/rooms/{}/v1/chat/completions", addr, room))
+        .bearer_auth(&key)
+        .header("user-agent", WB_UA)
+        .header("x-agent-purpose", "conversation_topic")
+        .json(&serde_json::json!({
+            "model": "群聊1", "stream": true,
+            "messages": [
+                {"role":"system","content":"Generate a title for the session."},
+                {"role":"user","content":"<session>群聊</session>"}
+            ],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let _ = res.bytes().await;
+    assert!(room_log(&addr, DEMO_KEY, &room).await.is_empty());
+
+    let system = serde_json::json!({"role":"system","content":"You are WorkBuddy."});
+    wb_open(
+        addr,
+        room.clone(),
+        key.clone(),
+        serde_json::json!([system, wb_context(), wb_query("群聊")]),
+    );
+    let texts = wait_for_log(&addr, &room, 1, std::time::Duration::from_secs(3)).await;
+    assert_eq!(texts, vec!["群聊"], "the first turn must post at once");
+
+    // Stopped before anyone answered, then sent again.
+    wb_open(
+        addr,
+        room.clone(),
+        key.clone(),
+        serde_json::json!([
+            system,
+            wb_context(),
+            wb_query("群聊"),
+            {"role":"user","content":[{"type":"text","text": WB_ABORTED}]},
+            wb_query("群聊"),
+        ]),
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let texts = wait_for_log(&addr, &room, 2, std::time::Duration::from_millis(500)).await;
+    assert_eq!(texts, vec!["群聊"], "a stop-and-resend must not post again");
+
+    // Stopped, then something new: only the new words land, no notice.
+    wb_open(
+        addr,
+        room.clone(),
+        key.clone(),
+        serde_json::json!([
+            system,
+            wb_context(),
+            wb_query("群聊"),
+            {"role":"user","content":[{"type":"text","text": WB_ABORTED}]},
+            wb_query("群聊"),
+            {"role":"user","content":[{"type":"text","text": WB_ABORTED}]},
+            wb_query("你好"),
+        ]),
+    );
+    let texts = wait_for_log(&addr, &room, 2, std::time::Duration::from_secs(3)).await;
+    assert_eq!(texts, vec!["群聊", "你好"], "log: {:?}", texts);
+    assert!(texts.iter().all(|t| !t.contains("turn_aborted")));
+}
