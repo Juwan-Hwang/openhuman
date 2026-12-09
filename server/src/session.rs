@@ -362,6 +362,9 @@ fn strip_injections_with(text: &str, allow_empty: bool) -> String {
         "environment_context",
         "runtime-context",
         "runtime_context",
+        // WorkBuddy / Codex after the person pressed stop: a notice to the
+        // model, never words the person typed.
+        "turn_aborted",
     ] {
         let open = format!("<{}", tag);
         let close = format!("</{}>", tag);
@@ -376,6 +379,14 @@ fn strip_injections_with(text: &str, allow_empty: bool) -> String {
                 None => break,
             }
         }
+    }
+    // Claude Code's stop marker, sent as a user line of its own.
+    if out.contains("[Request interrupted by user") {
+        out = out
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("[Request interrupted by user"))
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     out = strip_tag_blocks(&out, allow_empty);
     // Trae wraps the typed text itself.
@@ -802,6 +813,21 @@ mod tests {
             strip_injections_part("<user_info>\nOS: linux\n</user_info>"),
             ""
         );
+    }
+
+    #[test]
+    fn stop_notices_are_not_speech() {
+        let aborted = "<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running background tasks may still be running in the background.\n</turn_aborted>";
+        assert_eq!(strip_injections_part(aborted), "");
+        assert_eq!(
+            strip_injections(&format!("{aborted}\n\n群聊")),
+            "群聊"
+        );
+        assert_eq!(
+            strip_injections_part("[Request interrupted by user for tool use]"),
+            ""
+        );
+        assert_eq!(strip_injections("[Request interrupted by user]\nhi"), "hi");
     }
 
     #[test]

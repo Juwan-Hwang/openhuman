@@ -992,9 +992,16 @@ pub(crate) fn process_inbound_messages(
                 // "Attached image(s) from tool result:": a caption, not words
                 // from the person.
                 let caption_only = msg.content.has_image() && is_tool_image_caption(&clean_text);
+                // A turn the person stopped and sent again arrives twice in
+                // the tail (no answer came in between): one copy is enough.
+                let repeat = user_texts
+                    .last()
+                    .map(|prev: &String| prev.trim() == clean_text.trim())
+                    .unwrap_or(false);
                 if !clean_text.trim().is_empty()
                     && !is_image_placeholder(&clean_text)
                     && !caption_only
+                    && !repeat
                 {
                     user_texts.push(clean_text);
                 }
@@ -2877,6 +2884,91 @@ mod tests {
     /// cannot drift from what serde actually accepts.
     fn request(body: serde_json::Value) -> ChatCompletionRequest {
         serde_json::from_value(body).expect("fixture must deserialize")
+    }
+
+    fn caller_principal() -> AuthPrincipal {
+        use crate::model::identity::{AgentIdentity, ApiKey, HumanIdentity, KeyScope};
+        let now = Utc::now();
+        AuthPrincipal {
+            agent: AgentIdentity {
+                id: "agt_t".into(),
+                name: "workbuddy".into(),
+                client_type: crate::model::identity::ClientType::Custom,
+                api_key_id: "key_t".into(),
+                capabilities: Vec::new(),
+                metadata: HashMap::new(),
+                created_at: now,
+                updated_at: now,
+            },
+            human: HumanIdentity {
+                id: "hum_t".into(),
+                display_name: "t".into(),
+                avatar_url: None,
+                status: None,
+                capabilities: Vec::new(),
+                metadata: HashMap::new(),
+                created_at: now,
+                updated_at: now,
+            },
+            api_key: ApiKey {
+                id: "key_t".into(),
+                key: String::new(),
+                key_hash: None,
+                agent_id: "agt_t".into(),
+                human_id: "hum_t".into(),
+                scope: KeyScope::Caller,
+                room_id: None,
+            },
+        }
+    }
+
+    /// WorkBuddy after the person pressed stop before any answer came and
+    /// sent the same words again: the tail holds both copies and the
+    /// `<turn_aborted>` notice between them (seen in a room, 2026-12-09:
+    /// "群聊\n\n<turn_aborted>…</turn_aborted>\n\n群聊" was posted).
+    #[test]
+    fn stopped_and_resent_turn_posts_the_words_once() {
+        let aborted = "<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running background tasks may still be running in the background.\n</turn_aborted>";
+        let ctx = "<system-reminder data-role=\"user-context\">\n<user_info>\nOS Version: win32\n</user_info>\n</system-reminder>";
+        let q = |t: &str| format!("<system-reminder data-role=\"additional-data\">\n<current_time>\nnow\n</current_time>\n</system-reminder>\n<user_query>{t}</user_query>");
+        let req = request(json!({
+            "model": "m", "stream": true,
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": ctx},
+                {"role": "user", "content": q("群聊")},
+                {"role": "user", "content": aborted},
+                {"role": "user", "content": q("群聊")},
+            ]
+        }));
+        let (_, msgs) = process_inbound_messages(
+            &req,
+            &caller_principal(),
+            "pending",
+            &crate::profile::ClientType::WorkBuddy,
+        );
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].content.as_text(), Some("群聊"));
+
+        // 1:1 shape: an answer, then stop notices between two new turns.
+        let req = request(json!({
+            "model": "m", "stream": true,
+            "messages": [
+                {"role": "user", "content": q("hi")},
+                {"role": "assistant", "content": "waiting"},
+                {"role": "user", "content": aborted},
+                {"role": "user", "content": q("再次测试")},
+                {"role": "user", "content": aborted},
+                {"role": "user", "content": q("测试")},
+            ]
+        }));
+        let (_, msgs) = process_inbound_messages(
+            &req,
+            &caller_principal(),
+            "pending",
+            &crate::profile::ClientType::WorkBuddy,
+        );
+        assert_eq!(msgs[0].content.as_text(), Some("再次测试\n\n测试"));
     }
 
     // ── parse_reply ──
