@@ -588,7 +588,12 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
 
     _dissolvedSub = client.roomDissolutions.listen(_onDissolved);
     // Leaving a dissolved room I was looking at takes its row away.
+    // Whatever opens a conversation (a click, the first history load, the
+    // first message arriving with nothing open) marks it read: several
+    // places set this provider directly, and a badge left on the open,
+    // answered row was BUG-05.
     _activeSub = _ref.listen<String?>(activeConversationIdProvider, (prev, next) {
+      if (next != null && next != prev) markRead(next);
       if (prev == null || prev == next) return;
       if (_ref.read(dissolvedRoomsProvider).containsKey(prev)) _drop(prev);
     });
@@ -988,6 +993,8 @@ class ConversationListNotifier extends StateNotifier<ConversationListState> {
     c.waiting = false;
     c.lastFromMe = true;
     c.lastFailed = false;
+    // Replying means I read it.
+    c.unread = 0;
     c.lastMessage = text.isEmpty ? c.lastMessage : text;
     c.lastMessageTime = DateTime.now();
     state = state.copyWith(entries: [...state.entries]..sort(_newestFirst));
