@@ -360,6 +360,38 @@ void main() {
       expect(find.textContaining('已发送'), findsOneWidget);
     });
 
+    testWidgets('a sent reply is drawn in the next frame and stays (Ctrl+Enter)',
+        (tester) async {
+      await pumpChatScreen(tester);
+      fakeClient.injectMessage(const oh.MessageReceivedData(
+        conversationId: 'cnv_test',
+        messageId: 'msg_001',
+        senderId: 'agt_leo',
+        senderType: 'agent',
+        senderName: 'Leo',
+        text: 'Alice，五点前能帮我看一下接口设计吗？',
+      ));
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
+      await tester.enterText(find.byType(EditableText).first, '可以，把链接发我');
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(find.text('可以，把链接发我').hitTestable(), findsOneWidget,
+          reason: 'the bubble must be on screen in the first frame after sending');
+      for (final o in tester.widgetList<Opacity>(find.ancestor(
+          of: find.text('可以，把链接发我'), matching: find.byType(Opacity)))) {
+        expect(o.opacity, greaterThan(0.5));
+      }
+      for (final o in tester.widgetList<FadeTransition>(find.ancestor(
+          of: find.text('可以，把链接发我'), matching: find.byType(FadeTransition)))) {
+        expect(o.opacity.value, greaterThan(0.5));
+      }
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
+      expect(find.text('可以，把链接发我').hitTestable(), findsOneWidget);
+    });
+
     testWidgets('Ctrl+Enter ends the turn and the composer stays ready',
         (tester) async {
       await pumpChatScreen(tester);

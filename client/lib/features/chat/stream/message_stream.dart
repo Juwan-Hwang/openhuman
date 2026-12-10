@@ -340,8 +340,12 @@ class _MessageStreamState extends State<MessageStream> {
                     _SystemLine(it.system!.text)
                   else
                   Enter(
-                    // Only the newest row animates in.
-                    enabled: i == 0,
+                    // Only the newest row animates in, and never my own:
+                    // my words leave the composer in the same frame, so
+                    // fading them in from nothing left a frame (or, on a
+                    // slow machine, a long moment) with the composer
+                    // cleared and no bubble in the conversation (BUG-08).
+                    enabled: i == 0 && it.author.id != widget.meId,
                     child: _Item(
                       item: it,
                       mine: it.author.id == widget.meId,
