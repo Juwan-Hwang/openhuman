@@ -283,6 +283,35 @@ pub async fn room_messages(
     messages_inner(app, Some(room_id), principal, headers, body).await
 }
 
+/// Structured output on the Messages API: `output_config.format` (current
+/// Claude Code, e.g. its session-title call) or the older top-level
+/// `output_format`. Chat carries the same contract in `response_format`.
+/// Dropping it made the title call come back as plain text (BUG-06).
+pub(crate) fn messages_response_format(body: &Value) -> Option<Value> {
+    chat_response_format(
+        body.pointer("/output_config/format")
+            .or_else(|| body.get("output_format"))?,
+    )
+}
+
+/// A flat structured-output format (`{type, name?, schema?, strict?}`, as
+/// Responses `text.format` and Messages `output_config.format` spell it) as
+/// Chat's `response_format`. `text` and unknown types carry no contract.
+pub(crate) fn chat_response_format(f: &Value) -> Option<Value> {
+    match f.get("type").and_then(|v| v.as_str()) {
+        Some("json_schema") => Some(json!({
+            "type": "json_schema",
+            "json_schema": {
+                "name": f.get("name").cloned().unwrap_or(json!("output")),
+                "schema": f.get("schema").cloned().unwrap_or(json!({})),
+                "strict": f.get("strict").cloned().unwrap_or(json!(false)),
+            }
+        })),
+        Some("json_object") => Some(json!({"type": "json_object"})),
+        _ => None,
+    }
+}
+
 async fn messages_inner(
     app: AppState,
     room_id: Option<String>,
@@ -293,6 +322,9 @@ async fn messages_inner(
     use anyllm_translate::anthropic::MessageCreateRequest;
 
     let mut body = body;
+    // Read before the typed parse: anyllm_translate's MessageCreateRequest has
+    // no field for it and would drop it silently.
+    let response_format = messages_response_format(&body);
     crate::api::files::prewarm(&app, &body).await;
     fold_tool_references(&mut body);
     fold_documents(&app, &mut body).await;
@@ -325,6 +357,9 @@ async fn messages_inner(
     if stream {
         v["stream"] = json!(true);
         v["stream_options"] = json!({"include_usage": true});
+    }
+    if let Some(rf) = response_format {
+        v["response_format"] = rf;
     }
     let chat = match chat_request(v) {
         Ok(c) => c,
@@ -828,21 +863,8 @@ pub(crate) fn responses_to_chat(body: &Value) -> Value {
     // Structured output: Responses puts it in `text.format`, Chat in
     // `response_format`. Dropping it lost the caller's output contract
     // (Codex's thread-title call asks for {"title": ...} this way).
-    if let Some(f) = body.pointer("/text/format") {
-        match f.get("type").and_then(|v| v.as_str()) {
-            Some("json_schema") => {
-                out["response_format"] = json!({
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": f.get("name").cloned().unwrap_or(json!("output")),
-                        "schema": f.get("schema").cloned().unwrap_or(json!({})),
-                        "strict": f.get("strict").cloned().unwrap_or(json!(false)),
-                    }
-                });
-            }
-            Some("json_object") => out["response_format"] = json!({"type": "json_object"}),
-            _ => {}
-        }
+    if let Some(rf) = body.pointer("/text/format").and_then(chat_response_format) {
+        out["response_format"] = rf;
     }
     for k in ["user", "metadata"] {
         if let Some(v) = body.get(k) {
@@ -1412,6 +1434,40 @@ mod tests {
                 r#"{"title":"Alice, is the staging deploy"}"#.into()
             )
         );
+    }
+
+    #[test]
+    fn messages_output_config_format_becomes_response_format() {
+        // Claude Code 2.1.337's session-title call (captured 2026-12-09).
+        let schema = json!({"type": "object", "properties": {"title": {"type": "string"}},
+            "required": ["title"], "additionalProperties": false});
+        let body = json!({"model": "openhuman-human", "max_tokens": 32000,
+            "output_config": {"format": {"type": "json_schema", "schema": schema}},
+            "messages": [{"role": "user", "content": "hi"}]});
+        let rf = messages_response_format(&body).expect("format kept");
+        assert_eq!(rf["type"], "json_schema");
+        assert_eq!(rf["json_schema"]["schema"], schema);
+        assert_eq!(rf["json_schema"]["name"], "output");
+        // The older top-level spelling maps the same way.
+        let old = json!({"output_format": {"type": "json_schema", "name": "t", "schema": schema}});
+        assert_eq!(
+            messages_response_format(&old).unwrap()["json_schema"]["name"],
+            "t"
+        );
+        assert_eq!(
+            messages_response_format(
+                &json!({"output_config": {"format": {"type": "json_object"}}})
+            ),
+            Some(json!({"type": "json_object"}))
+        );
+        assert_eq!(messages_response_format(&json!({"messages": []})), None);
+        // And the result is a valid Chat request the aux path recognises.
+        let mut v = json!({"model": "openhuman-human",
+            "messages": [{"role": "system", "content": "You are naming a coding session so the user can pick it out of a long list of sessions."},
+                         {"role": "user", "content": "<session>\nAlice, got 10 minutes to look at the API design before 5?\n</session>"}]});
+        v["response_format"] = rf;
+        let req: crate::openai_compat::ChatCompletionRequest = serde_json::from_value(v).unwrap();
+        assert!(req.response_format.is_some());
     }
 
     #[test]
