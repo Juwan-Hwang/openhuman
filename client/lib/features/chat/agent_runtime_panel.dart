@@ -271,6 +271,8 @@ class RuntimeTools extends ConsumerWidget {
     final theme = Theme.of(context);
     final ctx = data.context;
     final prompt = ctx?['system_prompt'];
+    // Watched, not read: the pane outlives a switch of conversation.
+    final conversationId = ref.watch(activeConversationIdProvider);
     final model = ctx?['model'];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -286,9 +288,18 @@ class RuntimeTools extends ConsumerWidget {
         else
           for (final cap in data.capabilities)
             _ToolCard(
+              // One card per (caller, tool). Without a key Flutter reused
+              // each card's State by position when the pane switched to
+              // another caller: the third card kept the previous caller's
+              // open form, its typed input and its result, under the new
+              // caller's tool name, and 执行 sent that input to that tool.
+              key: ValueKey(
+                'tool:${data.agentId}:$conversationId:'
+                '${cap['id'] ?? cap['name']}',
+              ),
               capability: cap,
               theme: theme,
-              conversationId: ref.read(activeConversationIdProvider),
+              conversationId: conversationId,
             ),
         if (prompt != null) ...[
           const SizedBox(height: Sp.x2),
@@ -315,6 +326,7 @@ class RuntimeTools extends ConsumerWidget {
 
 class _ToolCard extends ConsumerStatefulWidget {
   const _ToolCard({
+    super.key,
     required this.capability,
     required this.theme,
     required this.conversationId,
