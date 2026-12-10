@@ -242,12 +242,6 @@ API 密钥：$apiKey
     }
   }
 
-  /// Builds shell environment variable export commands.
-  String _buildShellEnv({required String baseUrl, required String apiKey}) {
-    return '''export OPENAI_BASE_URL="$baseUrl"
-export OPENAI_API_KEY="$apiKey"''';
-  }
-
   Widget _specSheet(
     BuildContext context, {
     required String baseUrl,
@@ -452,7 +446,11 @@ export OPENAI_API_KEY="$apiKey"''';
                     onTap: ready
                         ? () => _copyToClipboard(
                               context,
-                              _buildShellEnv(baseUrl: baseUrl, apiKey: apiKey),
+                              shellEnvFor(
+                                baseUrl: baseUrl,
+                                apiKey: apiKey,
+                                modelName: modelName,
+                              ),
                               '环境变量',
                             )
                         : null,
@@ -902,3 +900,41 @@ class _HoldersPlaceholder extends StatelessWidget {
     );
   }
 }
+
+/// The shell exports for a caller's tool (the 复制环境变量 action).
+///
+/// OpenAI-style tools read OPENAI_*; Claude Code reads ANTHROPIC_* and
+/// knows nothing about a seat's model name, so without a window it warns
+/// `Model "…" isn't recognized · context assumed to be 1m tokens` on every
+/// start (Claude Code 2.1.337 only learns windows for its own model ids;
+/// a gateway's /v1/models can't teach it one). The window it should use is
+/// the one the server's /v1/models gives (BUG-07).
+String shellEnvFor({
+  required String baseUrl,
+  required String apiKey,
+  required String modelName,
+  int contextWindow = kSeatContextWindow,
+}) {
+  var base = baseUrl.trim();
+  while (base.endsWith('/')) {
+    base = base.substring(0, base.length - 1);
+  }
+  final root = base.endsWith('/v1') ? base.substring(0, base.length - 3) : base;
+  return '''export OPENAI_BASE_URL=${shellQuote(base)}
+export OPENAI_API_KEY=${shellQuote(apiKey)}
+# Claude Code
+export ANTHROPIC_BASE_URL=${shellQuote(root)}
+export ANTHROPIC_API_KEY=${shellQuote(apiKey)}
+export ANTHROPIC_MODEL=${shellQuote(modelName)}
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=$contextWindow''';
+}
+
+/// [value] as one POSIX shell word, taken literally: single-quoted, with
+/// each `'` written as `'\''`. The model name is the person's own (it can
+/// be renamed to anything), and these lines are pasted into a shell, so a
+/// `"`, `$(…)` or backtick in it must stay text, never run.
+String shellQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
+
+/// The context window the server's /v1/models reports by default
+/// (`OPENHUMAN_MODEL_CONTEXT_WINDOW`, server/src/lib.rs `model_object`).
+const int kSeatContextWindow = 1000000;
