@@ -40,7 +40,7 @@ async-stream = "0.3"
 async-trait = "0.1"
 
 # Database (Phase 5A: PostgreSQL persistence)
-sqlx = { version = "0.7", features = ["runtime-tokio", "postgres", "uuid", "chrono", "json"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "uuid", "chrono", "json"] }
 
 # Auth (jsonwebtoken is used for FCM service-account JWT signing)
 jsonwebtoken = "9"
