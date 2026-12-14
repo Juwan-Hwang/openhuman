@@ -1,6 +1,6 @@
 [package]
 name = "oh-seat"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "OpenHuman Agent Seat CLI: sit in the responder seat from any terminal (built for AI agents)"
 license = "MIT"

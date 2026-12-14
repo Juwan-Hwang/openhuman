@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Versioned with the rest of OpenHuman 0.3.0.
+
 ### Added
 
 - `asyncInvocations` stream + `AsyncInvocationCreatedData`: the client can
@@ -17,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- REST calls work on the web (BUG-02). Every REST call used `dart:io`'s
+  `HttpClient`, which does not exist in a browser, so the web client never
+  got past loading. Requests now go through `httpExchange`, picked at
+  compile time: `HttpClient` on native platforms, `XMLHttpRequest` (with
+  upload progress) in the browser. Errors are `OpenHumanHttpException`
+  (exported) on every platform instead of `dart:io`'s `HttpException`.
 - `MessageReceivedData` test fixture now includes `conversation_id`, which
   the client injects from the event envelope (the regenerated serializer
   rejects its absence).

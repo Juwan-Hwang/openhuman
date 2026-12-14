@@ -48,8 +48,8 @@ const String kOpenHumanProtocolVersion = '1.0.0';
 ///
 /// ## Current Version
 ///
-/// `0.1.0` — Initial MVP release.
-const String kOpenHumanSdkVersion = '0.1.0';
+/// `0.3.0` — REST works on the web (no `dart:io` in the shared path).
+const String kOpenHumanSdkVersion = '0.3.0';
 
 /// The minimum server version this SDK is compatible with.
 ///

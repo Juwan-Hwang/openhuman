@@ -111,7 +111,7 @@ Each has a `toWireJson()` method that injects the `event_type` tag:
 import 'package:openhuman_sdk_dart/openhuman.dart';
 
 print(kOpenHumanProtocolVersion); // '1.0.0'
-print(kOpenHumanSdkVersion);       // '0.1.0'
+print(kOpenHumanSdkVersion);       // '0.3.0'
 print(kOpenHumanSdkUserAgent);     // 'openhuman-sdk-dart/0.1.0 (protocol/1.0.0)'
 ```
 

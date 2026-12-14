@@ -1,6 +1,6 @@
 name: openhuman_sdk_dart
 description: Official Dart SDK for OpenHuman — Human-as-an-API runtime. WebSocket transport, event dispatch, and typed protocol models for the OpenHuman protocol.
-version: 0.1.0
+version: 0.3.0
 homepage: https://github.com/openhuman/openhuman
 repository: https://github.com/openhuman/openhuman
 issue_tracker: https://github.com/openhuman/openhuman/issues
