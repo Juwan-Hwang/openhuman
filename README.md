@@ -1,10 +1,12 @@
 <div align="center">
 
+**简体中文** | [English](README.en.md)
+
 <img src="assets/brand/png/openhuman-appicon.png" alt="OpenHuman" width="128" height="128">
 
 # OpenHuman
 
-**Human-as-an-API Runtime** — reach a real person from the tool you already work in.
+**Human-as-an-API 运行时**：在你已经打开的工具里，直达一个真人。
 
 <p>
   <a href="https://github.com/Juwan-Hwang/openhuman/releases"><img alt="Latest client release" src="https://img.shields.io/github/v/release/Juwan-Hwang/openhuman?filter=client-v*&display_name=tag&label=client&color=FF8A5C"></a>
@@ -19,34 +21,40 @@
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20Web-16171C">
 </p>
 
-[What it is](#what-is-openhuman) · [Features](#features) · [Download](#download) · [Quick Start](#quick-start) · [API](#api-surface) · [Docs](docs/)
+[这是什么](#openhuman-是什么) · [功能](#功能) · [下载](#下载) · [快速开始](#快速开始) · [API](#api-一览) · [文档](docs/)
 
 </div>
 
 ---
 
-## What is OpenHuman
+## 宣传片 / Launch film
 
-OpenHuman is **not** a chatbot, a digital human, an AI-replacement platform, or a local copilot approval tool. **There is no AI in this software.**
+https://github.com/user-attachments/assets/c0ca64d3-562b-4a2e-8199-685bf232436e
 
-OpenHuman is an open protocol and runtime that turns a **real human into a programmable API endpoint (Human-as-an-API)** — a new way to reach a person, straight from the tool you already have open.
+---
 
-### The Core Vision: two people, one conversation
+## OpenHuman 是什么
 
-Everyone already has a tool open all day — an IDE, a CLI, a workspace like Trae, Cursor, WorkBuddy or Claude Code. OpenHuman lets that tool double as a **direct line to another person**. The tool is only the channel.
+OpenHuman **不是**聊天机器人，不是数字人，不是用 AI 替代真人的平台，也不是本地编程助手的审批工具。**这个软件里没有 AI。**
 
-You configure OpenHuman once in your own tool (`Base URL` + `API Key` + `model: openhuman-human`). From then on it is just a conversation between two people:
+OpenHuman 是一套开放协议和运行时，把**一个真人变成可编程的 API 端点（Human-as-an-API）**。这是一种联系人的新方式：直接从你已经打开的工具里找到对方。
 
-1. **You type.** You write to Alice right where you already work — no new app, no leaving your workspace to open email, Slack or WeChat.
-2. **Your words arrive verbatim.** OpenHuman peels off the wrapper your tool adds — system prompts, tool schemas, memory reminders — so Alice reads what *you* actually typed, not a token flood.
-3. **Alice answers.** Her OpenHuman client (desktop or mobile) receives it over WebSocket in real time, or by push notification when she is away, and she replies in her own words.
-4. **Her reply streams back** into your window as it is written.
+### 核心理念：两个人，一场对话
 
-There is no AI in the middle. Your tool is the transport; the person on the other end is a real human who answers for themselves.
+每个人一整天都开着某个工具：IDE、命令行，或者 Trae、Cursor、WorkBuddy、Claude Code 这样的工作环境。OpenHuman 让这个工具同时成为**直达另一个人的专线**。工具只是通道。
 
-Because the ingress is plain OpenAI Chat Completions, any tool that speaks that format can be the channel. Whatever the tool, what reaches Alice is a person's message, and what comes back is a person's answer.
+你只需在自己的工具里配置一次 OpenHuman（`Base URL` + `API Key` + `model: openhuman-human`）。之后就只是两个人之间的对话：
 
-> **A note on words.** Server code and docs say *agent* or *caller* for the person writing from their own tool, and *human* or *seat* for the person answering in the OpenHuman client. Both are people.
+1. **你来写。** 就在你平时工作的地方给 Alice 写消息：不用装新应用，也不用离开工作区去开邮件、Slack 或微信。
+2. **你的话原样送达。** OpenHuman 会剥掉工具额外包上的那一层：系统提示词、工具定义、记忆提醒。Alice 读到的是*你*真正打的字，而不是一大堆 token。
+3. **Alice 来回答。** 她的 OpenHuman 客户端（桌面或手机）通过 WebSocket 实时收到消息，不在线时收到推送通知，然后用她自己的话回复。
+4. **她的回复流式回到**你的窗口里，边写边到。
+
+中间没有 AI。你的工具负责传送；另一端是一个真人，替自己作答。
+
+因为入口就是标准的 OpenAI Chat Completions，任何支持这种格式的工具都可以当通道。不管用的是哪个工具，送到 Alice 面前的是一个人的消息，传回来的是一个人的回答。
+
+> **关于用词。** 服务端代码和文档里，*agent* 或 *caller* 指在自己工具里写消息的人，*human* 或 *seat* 指在 OpenHuman 客户端里回答的人。两边都是人。
 
 ```
 You, typing in your own tool ──(OpenAI-compatible HTTP/SSE)──▶ OpenHuman Server
@@ -58,64 +66,64 @@ You, typing in your own tool ──(OpenAI-compatible HTTP/SSE)──▶ OpenHum
      ◀───────────────────────── her reply streams back ──────────────┘
 ```
 
-> **What OpenHuman is not**: it is not a chatbot, and it does not answer for you — nothing here generates a reply, every answer comes from a person. It is also not an approval gate for your own local tool, which can already talk to you in its own window. OpenHuman is the line to *someone else*.
+> **OpenHuman 不是什么**：它不是聊天机器人，也不会替你回答。这里没有任何东西会生成回复，每一个回答都来自一个人。它也不是你本地工具的审批关卡，那些工具本来就能在自己的窗口里和你对话。OpenHuman 是通向*另一个人*的线路。
 
 ---
 
-## Features
+## 功能
 
 | | |
 |---|---|
-| 💬 **1:1 chats and group rooms** | Direct conversations, plus groups with invites, `@` mentions and speaking rules set by the owner |
-| 📎 **Files** | Upload and attach files (OpenAI/Anthropic Files API on the sender side); a file library in the client |
-| ⚡ **Real-time delivery** | WebSocket push to the client, Firebase Cloud Messaging when the receiver is offline, backlog drained on reconnect |
-| 🧹 **Protocol normalization** | The receiver sees the sender's words, not the wrapper their tool adds |
-| 🔑 **A key per person** | Each person who may reach you gets their own key — made by name, shown once, revoked alone |
-| 🗄️ **Persistence** | PostgreSQL in production, in-memory for local development |
-| 🖥️📱 **Every platform** | One Flutter client for Windows, macOS, Linux, Android, iOS and the web |
-| 🧩 **Dart SDK** | `sdks/dart` — build your own client or integration |
+| 💬 **单聊和群聊** | 一对一对话，以及支持邀请、`@` 提及和群主设定发言规则的群组 |
+| 📎 **文件** | 上传和附带文件（发送方使用 OpenAI/Anthropic Files API）；客户端里有文件库 |
+| ⚡ **实时送达** | 通过 WebSocket 推送到客户端，接收方离线时走 Firebase Cloud Messaging，重连后补齐积压消息 |
+| 🧹 **协议规整** | 接收方看到的是发送方的原话，而不是对方工具额外包的那一层 |
+| 🔑 **一人一把密钥** | 每个可以联系你的人都有自己的密钥：按名字创建，只显示一次，可单独吊销 |
+| 🗄️ **持久化** | 生产环境用 PostgreSQL，本地开发用内存存储 |
+| 🖥️📱 **全平台** | 同一个 Flutter 客户端覆盖 Windows、macOS、Linux、Android、iOS 和网页 |
+| 🧩 **Dart SDK** | `sdks/dart`：用来构建你自己的客户端或集成 |
 
 ---
 
-## Download
+## 下载
 
-Client installers are built by the [client release workflow](.github/workflows/client-release.yml) on every `client-v*` tag and published on the **[Releases page](https://github.com/Juwan-Hwang/openhuman/releases)**:
+客户端安装包由[客户端发布工作流](.github/workflows/client-release.yml)在每个 `client-v*` 标签上构建，发布在 **[Releases 页面](https://github.com/Juwan-Hwang/openhuman/releases)**：
 
-| Platform | Asset |
+| 平台 | 文件 |
 |---|---|
 | Windows | `OpenHuman-<version>-windows-x64.zip` |
 | macOS | `OpenHuman-<version>-macos.zip` |
 | Linux | `OpenHuman-<version>-linux-x64.tar.gz` |
-| Android | `OpenHuman-<version>-android-<abi>.apk` (arm64-v8a, armeabi-v7a, x86_64) |
+| Android | `OpenHuman-<version>-android-<abi>.apk`（arm64-v8a、armeabi-v7a、x86_64） |
 | Web | `OpenHuman-<version>-web.zip` |
 
-iOS / iPadOS is built in [CI](.github/workflows/ci.yml) without code signing; build it from `client/` to install on a device. See [`docs/client.md`](docs/client.md) for per-platform notes.
+iOS / iPadOS 在 [CI](.github/workflows/ci.yml) 中以不签名的方式构建；要装到设备上，请从 `client/` 自行构建。各平台的说明见 [`docs/client.md`](docs/client.md)。
 
-### Hosted instance
+### 托管实例
 
-A live server runs at **`oh.juwanh.com`** — the client connects to `wss://oh.juwanh.com/ws`, and senders use `https://oh.juwanh.com/v1` as their Base URL. You need a key from whoever runs it.
+**`oh.juwanh.com`** 上运行着一个在线服务器：客户端连接 `wss://oh.juwanh.com/ws`，发送方把 `https://oh.juwanh.com/v1` 设为 Base URL。你需要从运营者那里拿到一把密钥。
 
 ---
 
-## Protocol Normalization — the real differentiator
+## 协议规整：真正的差异所在
 
-People reach you from many different tools, and each tool wraps their message in massive system prompts, tool schemas, and environment dumps. **Humans cannot parse token floods the way an LLM can.**
+人们会从各种不同的工具联系你，而每个工具都会给消息包上庞大的系统提示词、工具定义和环境信息。**人没办法像大模型那样消化成堆的 token。**
 
-OpenHuman's server core peels that wrapper off before the message reaches your screen, using real captured request fixtures for regression testing.
+OpenHuman 的服务端核心会在消息到达你的屏幕之前剥掉这层包装，并用真实抓取的请求样本做回归测试。
 
-Measured against a live deployment by replaying a **real WorkBuddy capture**:
+在线上部署中回放一次**真实的 WorkBuddy 抓包**，实测结果：
 
-| Metric | Raw request from the tool | Rendered to the human |
+| 指标 | 工具发出的原始请求 | 呈现给真人的内容 |
 |---|---|---|
-| Whole request body | 199,861 chars (24 tools declared) | — |
-| Last user turn | 13,131 chars (`<system-reminder>`, identity files, memory reminders) | — |
-| **What Alice sees** | — | **12 chars**: `请继续完成未完成的任务。` |
+| 整个请求体 | 199,861 个字符（声明了 24 个工具） | — |
+| 最后一轮用户消息 | 13,131 个字符（`<system-reminder>`、身份文件、记忆提醒） | — |
+| **Alice 看到的** | — | **12 个字符**：`请继续完成未完成的任务。` |
 
-Those real traffic captures live in `server/observations/` and are intentionally excluded from version control (see `.gitignore`).
+这些真实流量抓包放在 `server/observations/`，有意不纳入版本控制（见 `.gitignore`）。
 
 ---
 
-## Monorepo Structure
+## 仓库结构
 
 ```
 openhuman/
@@ -134,86 +142,85 @@ openhuman/
 
 ---
 
-## Design Principles
+## 设计原则
 
-- **Human as Endpoint** — the human is the actual participant, not an AI model.
-- **Protocol First** — the protocol and core runtime are UI-agnostic.
-- **Cognitive Protection** — clean human-readable text on the primary timeline; the sender's tool capability manifests are surfaced separately.
-- **Open Ecosystem** — the protocol is SDK-driven so third parties can build their own clients and integrations. In practice only the Dart SDK is implemented today; the Python, Rust and TypeScript directories are placeholders.
+- **人就是端点**：真正参与对话的是人，而不是 AI 模型。
+- **协议优先**：协议和核心运行时与界面无关。
+- **保护注意力**：主时间线上只放干净、人能读的文字；发送方工具的能力清单单独展示。
+- **开放生态**：协议由 SDK 驱动，第三方可以构建自己的客户端和集成。目前实际只实现了 Dart SDK，Python、Rust 和 TypeScript 目录还是占位。
 
 ---
 
-## Technology Stack
+## 技术栈
 
-| Layer | Technology |
+| 层 | 技术 |
 |---|---|
-| API Server | Rust + Axum + Tokio |
-| Database | PostgreSQL + SQLx (production) / in-memory (dev) |
-| Realtime | WebSocket |
-| Client | Flutter + Riverpod + Material 3 + Flyer Chat |
-| Auth | API Key (`Authorization: Bearer`) |
-| Deploy | Docker / Kubernetes / nginx (Cloudflare in front) |
-| Notifications | Firebase Cloud Messaging (mobile offline push) |
+| API 服务器 | Rust + Axum + Tokio |
+| 数据库 | PostgreSQL + SQLx（生产）/ 内存（开发） |
+| 实时通道 | WebSocket |
+| 客户端 | Flutter + Riverpod + Material 3 + Flyer Chat |
+| 认证 | API Key（`Authorization: Bearer`） |
+| 部署 | Docker / Kubernetes / nginx（前面是 Cloudflare） |
+| 通知 | Firebase Cloud Messaging（手机离线推送） |
 
 ---
 
-## Status
+## 状态
 
-**Phase 10 — Release Hardening** ✅ (2026-09)
+**第 10 阶段：发布加固** ✅（2026-09）
 
-| Capability | State |
+| 能力 | 状态 |
 |---|---|
-| OpenAI-compatible ingress `/v1/chat/completions` (SSE + non-streaming) | ✅ |
-| Human WebSocket gateway with pending-message drain | ✅ |
-| Multi-turn turns (`reply.send` → `end.turn`) | ✅ |
-| Tool-call return path (`tool_calls` → `role: tool`) | ✅ |
-| Agent capability discovery (HTTP `tools[]` + WS `capability.manifest`) | ✅ |
-| Protocol normalization for real tool wrappers | ✅ |
-| PostgreSQL persistence layer | ✅ |
-| Dart SDK — tests + changelog + CLI example | ✅ |
-| Flutter client — desktop, mobile, web | ✅ |
-| Group rooms (invites, `@` mentions, speaking rules) | ✅ |
-| Files (upload, attach, file library) | ✅ |
-| FCM offline push | 📱 Android path configured |
-| Python / Rust / TypeScript SDKs | ❌ **not implemented** — placeholder directories, no code |
-| Async reply mode for non-streaming requests | ✅ `202` + `GET /v1/replies/{id}` |
-| Real tool calls (protocol `tool.invoke` → `tool_calls` array) | ✅ |
-| Per-conversation session isolation (`(agent, human, session)`) | ✅ |
-| API keys hashed with SHA-256 (no plaintext at rest) | ✅ |
-| Per-tool normalization (WorkBuddy / Trae / Claude Code) | ✅ envelope-aware, newest-turn-wins |
-| Mock harness disabled by default | ✅ `mock_endpoints` feature or `OPENHUMAN_MOCK_ENDPOINTS=1` |
-| Resubmit tolerance | ✅ a resubmitted turn supersedes the open one (no `409`; the reply goes to the connection still listening) |
-| Kubernetes Helm production manifests | 🔜 |
+| OpenAI 兼容入口 `/v1/chat/completions`（SSE + 非流式） | ✅ |
+| 真人 WebSocket 网关，补发待送消息 | ✅ |
+| 多轮回合（`reply.send` → `end.turn`） | ✅ |
+| 工具调用回传路径（`tool_calls` → `role: tool`） | ✅ |
+| Agent 能力发现（HTTP `tools[]` + WS `capability.manifest`） | ✅ |
+| 针对真实工具包装的协议规整 | ✅ |
+| PostgreSQL 持久化层 | ✅ |
+| Dart SDK：测试 + 更新日志 + CLI 示例 | ✅ |
+| Flutter 客户端：桌面、手机、网页 | ✅ |
+| 群聊（邀请、`@` 提及、发言规则） | ✅ |
+| 文件（上传、附件、文件库） | ✅ |
+| FCM 离线推送 | 📱 已配置 Android 通路 |
+| Python / Rust / TypeScript SDK | ❌ **未实现**：只有占位目录，没有代码 |
+| 非流式请求的异步回复模式 | ✅ `202` + `GET /v1/replies/{id}` |
+| 真实工具调用（协议 `tool.invoke` → `tool_calls` 数组） | ✅ |
+| 按会话隔离（`(agent, human, session)`） | ✅ |
+| API 密钥以 SHA-256 哈希保存（不存明文） | ✅ |
+| 按工具规整（WorkBuddy / Trae / Claude Code） | ✅ 识别外层包装，以最新一轮为准 |
+| 默认关闭模拟端点 | ✅ `mock_endpoints` 特性或 `OPENHUMAN_MOCK_ENDPOINTS=1` |
+| 容忍重复提交 | ✅ 重新提交的回合会取代仍在进行的回合（不返回 `409`；回复发给仍在监听的连接） |
+| Kubernetes Helm 生产清单 | 🔜 |
 
-Test suites: **91** Dart SDK tests, **27** Flutter widget tests, Rust server tests (unit + integration; PostgreSQL cases need `DATABASE_URL`) — all passing.
-
----
-
-## Known Limitations
-
-These are real gaps, not footnotes. Read them before deploying anything beyond a demo.
-
-### Three of the four SDKs are empty
-
-Only the Dart SDK has working logic. The Python, Rust and TypeScript directories are placeholders with no code.
-
-### Other notes
-
-- Turn state (reply channels, async invocations, outbound queue) is in-memory: a restart drops open turns, and multi-replica deploys need sticky sessions.
-- The WebSocket handshake accepts the API key as a query parameter fallback for clients that cannot set headers. Prefer `Authorization: Bearer` — query strings leak into access logs.
-- Under rapid reconnects the WebSocket handshake intermittently resets. Clients should retry with backoff.
-- `server/observations/` holds real captured requests and is deliberately kept out of version control.
+测试套件：**91** 个 Dart SDK 测试、**27** 个 Flutter 组件测试，以及 Rust 服务端测试（单元 + 集成；PostgreSQL 用例需要 `DATABASE_URL`），全部通过。
 
 ---
 
-## Quick Start
+## 已知限制
 
-### Connect to a running instance
+这些是真实存在的缺口，不是脚注。部署演示以外的任何东西之前，请先读一读。
 
-If someone already runs OpenHuman for you, you need three settings — ask
-them for the host and your key:
+### 四个 SDK 里有三个是空的
 
-| Setting | Value |
+只有 Dart SDK 有可用的逻辑。Python、Rust 和 TypeScript 目录只是占位，没有代码。
+
+### 其他说明
+
+- 回合状态（回复通道、异步调用、出站队列）保存在内存里：重启会丢掉进行中的回合，多副本部署需要会话粘滞。
+- 对于无法设置请求头的客户端，WebSocket 握手也接受以查询参数传入的 API 密钥作为后备。请优先使用 `Authorization: Bearer`：查询字符串会泄露到访问日志里。
+- 快速反复重连时，WebSocket 握手偶尔会被重置。客户端应带退避地重试。
+- `server/observations/` 存放真实抓取的请求，有意不纳入版本控制。
+
+---
+
+## 快速开始
+
+### 连接一个已在运行的实例
+
+如果已经有人为你运行了 OpenHuman，你需要三项设置，主机地址和密钥找对方要：
+
+| 设置 | 值 |
 |---|---|
 | Base URL | `https://YOUR_HOST/v1` |
 | WebSocket | `wss://YOUR_HOST/ws` |
@@ -227,11 +234,11 @@ curl -N https://YOUR_HOST/v1/chat/completions \
   -d '{"model":"openhuman-human","messages":[{"role":"user","content":"Hello human!"}],"stream":true}'
 ```
 
-The request holds open. Reply from the OpenHuman client and the answer streams back as SSE chunks ending with `data: [DONE]`.
+请求会一直保持打开。在 OpenHuman 客户端里回复后，回答会以 SSE 分块流回来，以 `data: [DONE]` 结束。
 
-### Run it locally
+### 在本地运行
 
-The server needs no external services in its default in-memory mode:
+默认的内存模式下，服务端不依赖任何外部服务：
 
 ```powershell
 cd server
@@ -240,7 +247,7 @@ $env:OPENHUMAN_PORT="8080"
 cargo run
 ```
 
-Then start the client and connect it to `ws://localhost:8080/ws`:
+然后启动客户端，连接到 `ws://localhost:8080/ws`：
 
 ```powershell
 cd client
@@ -248,49 +255,49 @@ flutter pub get
 flutter run -d windows
 ```
 
-For PostgreSQL persistence set `OPENHUMAN_BACKEND=postgres` and point `DATABASE_URL` at your database; see [`server/.env.example`](server/.env.example).
+要用 PostgreSQL 持久化，设置 `OPENHUMAN_BACKEND=postgres`，并把 `DATABASE_URL` 指向你的数据库；见 [`server/.env.example`](server/.env.example)。
 
-See [`docs/quickstart.md`](docs/quickstart.md) for the full walkthrough including the Dart SDK example.
+完整的步骤（包括 Dart SDK 示例）见 [`docs/quickstart.md`](docs/quickstart.md)。
 
 ---
 
-## Configuring the Sender's Tool
+## 配置发送方的工具
 
-### Give the tool the largest context window it supports
+### 给工具开到它支持的最大上下文窗口
 
-A human endpoint does not get faster or cheaper when you shrink context — it just loses history. An LLM summarizer can throw away earlier turns and still answer; **a human cannot**, because the thing being thrown away is the conversation itself. If the caller's client compacts mid-thread, the human on the other end silently loses what was said before the compaction, and the only recovery is someone pasting the context back by hand.
+人类端点不会因为你缩小上下文就变快或变便宜，只会丢掉历史。大模型做摘要时可以扔掉前面的轮次照样作答；**人做不到**，因为被扔掉的正是对话本身。如果调用方的客户端在对话中途压缩上下文，另一端的人就会悄无声息地失去压缩前说过的内容，唯一的补救办法是有人手动把上下文贴回去。
 
-Set the sender's tool context to the maximum your client and model offer — **1M or 2M tokens** where available — and turn off automatic compacting / summarization for sessions that talk to OpenHuman.
+把发送方工具的上下文开到客户端和模型支持的最大值（有的话就开 **1M 或 2M token**），并对和 OpenHuman 通话的会话关闭自动压缩 / 自动摘要。
 
-| What to look for | Where it usually lives |
+| 要找的设置 | 通常在哪里 |
 |---|---|
-| Context window size | Model selector / "Max mode" / "long context" toggle, or `contextWindow` in the client's model config |
-| Auto-compact / auto-summarize | A "compact conversation" threshold, `/compact` automation, or a max-context setting that triggers summarization |
-| Max output tokens | Leave generous; a human reply is short, but the tool's own output is not |
+| 上下文窗口大小 | 模型选择器 /「Max 模式」/「长上下文」开关，或客户端模型配置里的 `contextWindow` |
+| 自动压缩 / 自动摘要 | 「压缩对话」阈值、`/compact` 自动化，或会触发摘要的最大上下文设置 |
+| 最大输出 token | 留宽一些；人的回复很短，但工具自己的输出不短 |
 
-Practical notes:
+几点实用建议：
 
-- **You are not paying the human's token cost.** The wrapper your tool sends is normalized away before delivery (199,861 chars in → 12 chars shown), so a big context costs you model tokens, not human attention.
-- **Prefer a new conversation over compaction.** When a thread gets long, start a fresh conversation id (below) rather than letting the client compress the old one in place. Human memory across turns is preserved server-side per conversation; compaction is the thing that breaks it.
-- **Verify after changing settings.** Send one long multi-turn thread and confirm the human still sees the earlier turns verbatim.
+- **你付的不是人的 token 成本。** 工具发来的包装会在送达前被规整掉（进来 199,861 个字符，显示 12 个），所以大上下文花的是模型 token，而不是人的注意力。
+- **宁可开新对话，也别压缩。** 对话太长时，换一个新的会话 id（见下文）重新开始，而不是让客户端就地压缩旧对话。服务端按会话保存跨轮次的记录；压缩恰恰会破坏它。
+- **改完设置要验证。** 发一段较长的多轮对话，确认对方仍能原样看到前面的轮次。
 
-### Keep conversations separate
+### 让对话彼此独立
 
-Every request is scoped by a three-part key: **(agent, human, session)**. Two different chat windows or two different tools that share one key get one shared conversation; give them different keys and they are isolated, with independent history.
+每个请求都由一个三段式的键来划分：**(agent, human, session)**。两个聊天窗口或两个工具如果共用一个键，就会落进同一场对话；给它们不同的键，就彼此隔离，各有各的历史。
 
-The session key is resolved in this order — first match wins:
+会话键按以下顺序确定，先匹配到的为准：
 
-| Source | Example |
+| 来源 | 示例 |
 |---|---|
-| `X-OpenHuman-Conversation-Id` (or `X-Conversation-Id`) header | `X-OpenHuman-Conversation-Id: design-review` |
-| `conversation` field in the JSON body | `"conversation": {"id": "design-review"}` |
-| `X-OpenHuman-Session-Id` (or `X-Session-Id`) header | `X-OpenHuman-Session-Id: alice-phone` |
-| `user` field in the body | `"user": "bob"` |
+| `X-OpenHuman-Conversation-Id`（或 `X-Conversation-Id`）请求头 | `X-OpenHuman-Conversation-Id: design-review` |
+| JSON 请求体里的 `conversation` 字段 | `"conversation": {"id": "design-review"}` |
+| `X-OpenHuman-Session-Id`（或 `X-Session-Id`）请求头 | `X-OpenHuman-Session-Id: alice-phone` |
+| 请求体里的 `user` 字段 | `"user": "bob"` |
 | `metadata.conversation_id` / `metadata.session_id` | `"metadata": {"conversation_id": "design-review"}` |
-| Fingerprint of the system prompt | automatic, stable per distinct system prompt |
-| `default` | fallback when nothing above is present |
+| 系统提示词的指纹 | 自动生成，同一份系统提示词保持稳定 |
+| `default` | 以上都没有时的兜底 |
 
-If you do nothing, requests that carry the same system prompt land in the same conversation and everything else shares `default` — which is the "all my chats got mixed together" behaviour. Passing an explicit conversation id is the fix, and it is the recommended default for any client that has more than one chat window.
+如果什么都不做，带着同一份系统提示词的请求会落进同一场对话，其余的都共用 `default`，这就是「我的聊天全混在一起了」的原因。解决办法是显式传一个会话 id；凡是有多个聊天窗口的客户端，都建议默认这样做。
 
 ```bash
 curl -N http://localhost:8080/v1/chat/completions \
@@ -302,51 +309,51 @@ curl -N http://localhost:8080/v1/chat/completions \
 
 ---
 
-## API Surface
+## API 一览
 
 ### HTTP
 
-| Route | Auth | Purpose |
+| 路由 | 认证 | 用途 |
 |---|---|---|
-| `POST /v1/chat/completions` | Bearer key | OpenAI-compatible ingress; SSE when `stream: true` |
-| `GET /v1/replies/{invocation_id}` | Bearer key | Long-poll an async reply (`?wait=<secs>`, max 300) |
-| `GET /v1/models` | Bearer key | Lists the current model (default `openhuman-human`; the seat or `OPENHUMAN_MODEL` may rename it) |
-| `POST /v1/seat/model-name` | Bearer key (seat) | The seat names the model callers see; refused when the user pinned one |
-| `POST/GET /v1/seat/caller-keys`, `DELETE /v1/seat/caller-keys/{id}` | Bearer key (seat) | A caller key of their own for each person: made by name (shown once), listed, revoked alone; it can ask, never answer |
-| `POST /v1/files` | Bearer key | OpenAI/Anthropic Files upload (multipart) for callers that attach files |
-| `GET/DELETE /v1/files/{id}`, `GET /v1/files/{id}/content` | Bearer key | File metadata, content, removal |
-| `GET /health` | public | Liveness probe |
-| `GET /ws` | `Authorization: Bearer` (or `?api_key=`) | Human WebSocket gateway |
+| `POST /v1/chat/completions` | Bearer 密钥 | OpenAI 兼容入口；`stream: true` 时走 SSE |
+| `GET /v1/replies/{invocation_id}` | Bearer 密钥 | 长轮询异步回复（`?wait=<秒>`，最多 300） |
+| `GET /v1/models` | Bearer 密钥 | 列出当前模型（默认 `openhuman-human`；seat 或 `OPENHUMAN_MODEL` 可以改名） |
+| `POST /v1/seat/model-name` | Bearer 密钥（seat） | seat 为调用方看到的模型命名；用户已固定名称时拒绝 |
+| `POST/GET /v1/seat/caller-keys`、`DELETE /v1/seat/caller-keys/{id}` | Bearer 密钥（seat） | 给每个人一把专属的调用方密钥：按名字创建（只显示一次）、列出、单独吊销；它只能提问，不能回答 |
+| `POST /v1/files` | Bearer 密钥 | 供需要附带文件的调用方使用的 OpenAI/Anthropic Files 上传（multipart） |
+| `GET/DELETE /v1/files/{id}`、`GET /v1/files/{id}/content` | Bearer 密钥 | 文件元数据、内容、删除 |
+| `GET /health` | 公开 | 存活探针 |
+| `GET /ws` | `Authorization: Bearer`（或 `?api_key=`） | 真人 WebSocket 网关 |
 
-Non-streaming requests return `202 Accepted` with an `invocation_id` when the human does not answer inside the reply window; poll `GET /v1/replies/{invocation_id}` for the result. Send `X-OpenHuman-Mode: async` to opt in immediately instead of waiting.
+非流式请求如果在回复窗口内没有得到真人的回答，会返回 `202 Accepted` 和一个 `invocation_id`；轮询 `GET /v1/replies/{invocation_id}` 获取结果。发送 `X-OpenHuman-Mode: async` 可以直接选择异步，不必等待。
 
-### WebSocket events
+### WebSocket 事件
 
-Server → client: `session.connected`, `message.received`, `reply.delivered`, `capability.updated`, `tool.result`, `async.invocation.created`, `error`.
+服务端 → 客户端：`session.connected`、`message.received`、`reply.delivered`、`capability.updated`、`tool.result`、`async.invocation.created`、`error`。
 
-Client → server: `reply.send` (carries an optional `invocation_id` to complete an async request), `presence.update`, `capability.manifest`, `tool.invoke`, `end.turn`.
+客户端 → 服务端：`reply.send`（可带 `invocation_id`，用来完成一个异步请求）、`presence.update`、`capability.manifest`、`tool.invoke`、`end.turn`。
 
-The `tool.invoke` event is what produces a real `tool_calls` array on the OpenAI side — the `tool_id` becomes the function name and `invocation_id` becomes the OpenAI call id, so the client can match the `role: tool` result back to the original call.
+`tool.invoke` 事件会在 OpenAI 一侧生成真正的 `tool_calls` 数组：`tool_id` 成为函数名，`invocation_id` 成为 OpenAI 的调用 id，这样客户端就能把 `role: tool` 的结果对回原来的调用。
 
-The full wire specification is in [`docs/protocol.md`](docs/protocol.md) and [`protocol/`](protocol/). The server's environment settings are in [`docs/server-env.md`](docs/server-env.md), and the places its OpenAI-compatible API knowingly departs from OpenAI are in [`docs/openai-differences.md`](docs/openai-differences.md).
+完整的线上协议规范见 [`docs/protocol.md`](docs/protocol.md) 和 [`protocol/`](protocol/)。服务端的环境变量见 [`docs/server-env.md`](docs/server-env.md)，它的 OpenAI 兼容 API 有意与 OpenAI 不同的地方见 [`docs/openai-differences.md`](docs/openai-differences.md)。
 
 ---
 
-## End-to-End Verification
+## 端到端验证
 
-`server/scripts/` contains live probes used against a deployed instance:
+`server/scripts/` 里是对已部署实例使用的在线探测脚本：
 
-| Script | Purpose |
+| 脚本 | 用途 |
 |---|---|
-| `e2e_live_demo.py` | Full loop: sender's request → human WS reply → SSE chunks → `[DONE]` |
-| `e2e_normalization_probe.py` | Replays a real capture to verify what the human actually receives |
-| `e2e_size_threshold.py` | Sweeps payload sizes to confirm delivery headroom |
-| `e2e_async_toolcall_isolation.py` | Live probe for the three interop fixes: async mode, real WS `tool.invoke` → `tool_calls`, and per-conversation isolation |
-| `e2e_live_fixes.py` | Live probe for tool-result write-back, companion prose with a tool call, parked replies, and a non-streaming request held past the CDN idle timeout (~2 min) |
-| `e2e_session_and_vision.py` | Live probe for cross-client conversation isolation, prose and tool calls merging into one response, and image input reaching the human |
-| `shot_window.py` | Captures the client window to PNG (ctypes based) |
+| `e2e_live_demo.py` | 完整闭环：发送方请求 → 真人 WS 回复 → SSE 分块 → `[DONE]` |
+| `e2e_normalization_probe.py` | 回放真实抓包，核实真人实际收到的内容 |
+| `e2e_size_threshold.py` | 扫描不同的请求体大小，确认送达余量 |
+| `e2e_async_toolcall_isolation.py` | 在线探测三项互通修复：异步模式、真实 WS `tool.invoke` → `tool_calls`，以及按会话隔离 |
+| `e2e_live_fixes.py` | 在线探测工具结果回写、工具调用附带的说明文字、暂存的回复，以及超过 CDN 空闲超时（约 2 分钟）仍保持的非流式请求 |
+| `e2e_session_and_vision.py` | 在线探测跨客户端的对话隔离、说明文字与工具调用合并为一个响应，以及图片输入送达真人 |
+| `shot_window.py` | 把客户端窗口截成 PNG（基于 ctypes） |
 
-`e2e_async_toolcall_isolation.py` is the one to run after a deploy — it drives the human side over the WebSocket gateway with a genuine `tool.invoke` event rather than going through `/v1/mock/*`, because the mock endpoints bypass `parse_reply()` and are exactly what hid the tool-call downgrade. Defaults to the hosted instance:
+部署之后要跑的就是 `e2e_async_toolcall_isolation.py`：它通过 WebSocket 网关、用真实的 `tool.invoke` 事件驱动真人一侧，而不是走 `/v1/mock/*`，因为模拟端点会绕过 `parse_reply()`，正是它们掩盖了工具调用被降级的问题。默认连接托管实例：
 
 ```powershell
 cd server\scripts
@@ -354,10 +361,10 @@ python e2e_async_toolcall_isolation.py          # 17 checks
 python e2e_async_toolcall_isolation.py http://127.0.0.1:8080 ws://127.0.0.1:8080
 ```
 
-A typical verified round trip completes in about **5 seconds**, including the offline→online drain path: with nobody connected, the server keeps the turn alive and tells the sender the receiver is offline, then flushes the backlog the moment a device connects.
+一次典型的、经过验证的往返大约 **5 秒**完成，包括离线 → 上线的补发路径：没人在线时，服务端会保持回合不断，并告诉发送方接收方不在线；一旦有设备连上，立即把积压的消息送出去。
 
 ---
 
-## License
+## 许可证
 
-MIT — see [LICENSE](LICENSE).
+MIT，见 [LICENSE](LICENSE)。
