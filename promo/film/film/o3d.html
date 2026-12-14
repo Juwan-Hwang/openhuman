@@ -1,0 +1,212 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!--
+  OpenHuman 3D bookends (three.js r170). Rendered OFFLINE as frames by r3d_seq.py, never played live.
+    o3d.html?shot=open   6.0 s  a lone Apricot dot breathes in the dark (blink ×3) → on bar 1 the ">" swings in beside it:
+                                it reads as a prompt, ">•" → square-on → the ">" winks (the brand's own wink motion) →
+                                push INTO the dot until the frame is all Apricot (the carry into the 2D film)
+    o3d.html?shot=end&ppu=&sx=&sy=&ox=&oy=   3.3 s  start INSIDE the dot → pull back → shoulders rise under it: the dot was a
+                                head all along → the ">" flips in → lands pixel-matched on the 2D lockup
+  Geometry is the real mark: brand/lockup.svg (outlines copied from assets/brand/svg/openhuman-horizontal-duo-dark.svg),
+  ids sym (">"), carry (head), body (shoulders). World unit = 1 SVG unit, y up, origin = (ox, oy) in SVG units.
+  Brand rule: Apricot #FF8A5C is the human only. The human is unlit (MeshBasic, toneMapped:false): it is a light, not a surface.
+  Contract: window.__ready === true, window.__seek(t) renders the frame at t.
+-->
+<style>html,body{margin:0;background:#16171C;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const Q = new URLSearchParams(location.search);
+const W = 1920, H = 1080, SHOT = Q.get('shot') || 'open';
+const INK = '#16171C', APRICOT = '#FF8A5C', APRICOT_SIDE = '#D9653A', PAPER = '#E9E3D8';
+const DEPTH = 30, FOV = 30, TANH = Math.tan((FOV / 2) * Math.PI / 180);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(INK);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;
+
+const svgText = await (await fetch('brand/lockup.svg')).text();
+const data = new SVGLoader().parse(svgText);
+const byId = (id) => data.paths.filter((p) => p.userData && p.userData.node && p.userData.node.id === id);
+const symPaths = byId('sym'), carryPaths = byId('carry'), bodyPaths = byId('body');
+const shapesOf = (ps) => ps.flatMap((p) => SVGLoader.createShapes(p));
+const bbox = new THREE.Box2();
+for (const p of [...symPaths, ...carryPaths, ...bodyPaths]) for (const sh of SVGLoader.createShapes(p)) for (const v of sh.getPoints(64)) bbox.expandByPoint(v);
+const OX = Q.has('ox') ? +Q.get('ox') : (bbox.min.x + bbox.max.x) / 2, OY = Q.has('oy') ? +Q.get('oy') : (bbox.min.y + bbox.max.y) / 2;
+function flipWinding(g) {
+  for (const name of ['position', 'uv', 'normal']) {
+    const at = g.attributes[name]; if (!at) continue; const n = at.itemSize, A = at.array;
+    for (let i = 0; i < at.count; i += 3) for (let c = 0; c < n; c++) { const j1 = (i + 1) * n + c, j2 = (i + 2) * n + c, tmp = A[j1]; A[j1] = A[j2]; A[j2] = tmp; }
+    at.needsUpdate = true;
+  }
+}
+function extrude(shapes, depth, bevel) {
+  const g = new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.45, bevelSegments: 6, curveSegments: 96 });
+  g.translate(-OX, -OY, -depth / 2); g.scale(1, -1, 1); flipWinding(g); g.computeVertexNormals(); return g;
+}
+const centre = (g) => { g.computeBoundingBox(); const b = g.boundingBox; return { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, w: b.max.x - b.min.x, h: b.max.y - b.min.y }; };
+
+// ">" as ONE closed, evenly bevelled solid. The SVG outline (two capsules' worth of arcs joined to straight runs) came
+// through SVGLoader with duplicate points where each cap met a side, and ExtrudeGeometry's bevel offset broke there:
+// notches and gaps on the side wall at the two ends, and flat-shaded facets next to the smooth face. Here the outline is
+// rebuilt from the mark's own construction (centre line 60,70 → 90,100 → 60,130, stroke 24, round caps, round outer
+// elbow, mitred inner corner = brand/lockup.svg#sym exactly), sampled every 3°, de-duplicated, extruded with a
+// quarter-round bevel held INSIDE the silhouette (bevelOffset = −bevelSize, so the handoff outline is unchanged), and
+// shaded with creased normals: smooth across caps, elbow and bevel, one crease only at the inner corner.
+function chevronShape() {
+  const r = 12, A = [60, 70], B = [90, 100], C = [60, 130], DEG = Math.PI / 180, STEP = 3;
+  const pts = [];
+  const push = (x, y) => { const l = pts[pts.length - 1]; if (!l || Math.hypot(l[0] - x, l[1] - y) > 1e-3) pts.push([x, y]); };
+  const arc = (c, a0, a1) => { const n = Math.max(2, Math.ceil(Math.abs(a1 - a0) / STEP)); for (let i = 0; i <= n; i++) { const a = (a0 + (a1 - a0) * i / n) * DEG; push(c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)); } };
+  arc(B, -45, 45);                                   // outer elbow (SVG y-down angles)
+  arc(C, 45, 225);                                   // lower round cap
+  push(A[0] - r / Math.SQRT2 + (B[1] - (A[1] + r / Math.SQRT2)), B[1]);
+  arc(A, 135, 315);                                  // upper round cap; closes back onto the elbow's first point
+  if (Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-3) pts.pop();
+  // place it where brand/lockup.svg draws it (the lockup's group transform), by matching the two outlines' boxes
+  const ref = new THREE.Box2(); for (const sh of shapesOf(symPaths)) for (const v of sh.getPoints(64)) ref.expandByPoint(v);
+  const own = new THREE.Box2(); for (const [x, y] of pts) own.expandByPoint(new THREE.Vector2(x, y));
+  const dx = ref.min.x - own.min.x, dy = ref.min.y - own.min.y;
+  return new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x + dx, y + dy)));
+}
+function extrudeSolid(shape, depth, bevel) {
+  const bs = bevel * 0.6;
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bs, bevelOffset: -bs, bevelSegments: 10, curveSegments: 24, steps: 1 });
+  g.deleteAttribute('normal');
+  g.translate(-OX, -OY, -depth / 2); g.scale(1, -1, 1); flipWinding(g);
+  return toCreasedNormals(g, 35 * Math.PI / 180);
+}
+// ">" : warm paper, slightly satin, bevelled — the only lit surface in the film
+const symGeo = extrudeSolid(chevronShape(), DEPTH - 4, 2.2), SC = centre(symGeo);
+symGeo.translate(-SC.x, -SC.y, 0);                         // pivot at its own centre (for the wink squash and the swing)
+const sym = new THREE.Mesh(symGeo, new THREE.MeshPhysicalMaterial({ color: new THREE.Color(PAPER), roughness: 0.42, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.25 }));
+const symGrp = new THREE.Group(); symGrp.position.set(SC.x, SC.y, 0); symGrp.add(sym); scene.add(symGrp);
+// the human: head (carry) + shoulders, unlit Apricot faces, darker sides
+const humanMat = () => [new THREE.MeshBasicMaterial({ color: APRICOT, toneMapped: false }), new THREE.MeshBasicMaterial({ color: APRICOT_SIDE, toneMapped: false })];
+const cGeo = extrude(shapesOf(carryPaths), DEPTH, 0), CUR = centre(cGeo);
+const head = new THREE.Mesh(cGeo, humanMat()); scene.add(head);
+const bGeo = extrude(shapesOf(bodyPaths), DEPTH, 0), BOD = centre(bGeo);
+bGeo.translate(-BOD.x, -BOD.y, 0);
+const body = new THREE.Mesh(bGeo, humanMat()); const bodyGrp = new THREE.Group(); bodyGrp.add(body); scene.add(bodyGrp);
+// a soft Apricot halo behind the head (the one glow in the film; gone before every handoff)
+const gc = document.createElement('canvas'); gc.width = gc.height = 256;
+{ const c = gc.getContext('2d'), g = c.createRadialGradient(128, 128, 0, 128, 128, 128); g.addColorStop(0, 'rgba(255,150,105,0.85)'); g.addColorStop(0.3, 'rgba(255,138,92,0.22)'); g.addColorStop(1, 'rgba(255,138,92,0)'); c.fillStyle = g; c.fillRect(0, 0, 256, 256); }
+const glow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(gc), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+glow.position.set(CUR.x, CUR.y, -DEPTH / 2 - 2); glow.scale.set(CUR.w * 4.2, CUR.h * 4.2, 1); scene.add(glow);
+const curLight = new THREE.PointLight(APRICOT, 0, 0, 2); curLight.position.set(CUR.x - 30, CUR.y + 4, 34); scene.add(curLight);
+
+const key = new THREE.SpotLight('#fff3e6', 0, 0, Math.PI / 6.5, 0.88, 0); key.position.set(-380, 320, 520); scene.add(key); scene.add(key.target);
+const rim = new THREE.DirectionalLight('#dfe6ff', 0); rim.position.set(300, 160, -380); scene.add(rim);
+const sweep = new THREE.PointLight('#ffffff', 0, 0, 0); scene.add(sweep);
+const camera = new THREE.PerspectiveCamera(FOV, W / H, 0.5, 8000);
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const expoIn = (x) => (x <= 0 ? 0 : Math.pow(2, 10 * x - 10));
+const expoOut = (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+const expoInOut = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2);
+const sineInOut = (x) => -(Math.cos(Math.PI * x) - 1) / 2;
+const cubicOut = (x) => 1 - Math.pow(1 - x, 3);
+function spring(x, w = 9, z = 0.55) { if (x <= 0) return 0; const wd = w * Math.sqrt(1 - z * z); return 1 - Math.exp(-z * w * x) * (Math.cos(wd * x) + (z * w / wd) * Math.sin(wd * x)); }
+function orbitCam(tx, ty, d, yaw, pitch, roll = 0) {
+  camera.position.set(tx + Math.sin(yaw) * Math.cos(pitch) * d, ty + Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d);
+  camera.up.set(Math.sin(roll), Math.cos(roll), 0); camera.lookAt(tx, ty, 0); camera.updateProjectionMatrix();
+}
+function lights(li, t, s0, s1, sweepI = 22) {
+  key.intensity = 1.5 * li; rim.intensity = 1.7 * li; scene.environmentIntensity = 0.3 * li + 0.02;
+  const sw = seg(t, s0, s1);
+  sweep.position.set(lerp(-420, 420, sineInOut(sw)), lerp(240, -140, sineInOut(sw)), 170);
+  sweep.intensity = sweepI * 0.07 * Math.sin(Math.PI * sw) * li;
+}
+// the brand wink (assets/brand/motion/openhuman-symbol-wink.svg): the ">" closes to a point and snaps open with a small overshoot
+// In the brand file the closed ">" is a round point stroked 50 wide: a Paper dot exactly the head's size (r 25). So ">•" winks to "••".
+function wink(u) {                                      // u: 0..1 over the wink; returns {s: chevron scale, d: dot scale, over}
+  if (u <= 0 || u >= 1) return { s: 1, d: 0 };
+  const close = u < 0.3 ? expoIn(u / 0.3) : u < 0.55 ? 1 : 1 - cubicOut(clamp((u - 0.55) / 0.25));
+  const over = u > 0.7 ? Math.sin(Math.PI * clamp((u - 0.7) / 0.3)) * 0.045 : 0;
+  return { s: lerp(1, 0.18, close) + over, d: clamp((close - 0.35) / 0.65) };
+}
+const eyeGeo = new THREE.CylinderGeometry(25, 25, DEPTH - 4, 96); eyeGeo.rotateX(Math.PI / 2);
+const eye = new THREE.Mesh(eyeGeo, sym.material); scene.add(eye); eye.visible = false;
+const EYE = { x: 77 - 24 - OX, y: -(100 - 34 - OY) };   // the wink's pivot (77,100) in the symbol, mapped into world units
+const R = Math.max(bbox.max.x - bbox.min.x, bbox.max.y - bbox.min.y);
+const dSquare = R * 2.35, dInside = DEPTH / 2 + Math.max(CUR.w, CUR.h) * 0.22;
+// ">•" framing for the open: the body is not shown yet (it is the end shot's reveal)
+const PX = (SC.x + CUR.x) / 2, PY = (SC.y + CUR.y) / 2;
+
+// OPEN 6 s (120 BPM, bar = 2 s)
+function shotOpen(t) {
+  const on = (t >= 0.25 && t < 0.75) || (t >= 1.0 && t < 1.5) || t >= 1.75;
+  const breathe = on ? 1 : 0;
+  head.visible = glow.visible = on; bodyGrp.visible = false;
+  // bar 1: the ">" swings in from behind the camera's left on a spring, the whole prompt reads ">•"
+  const land = spring(seg(t, 1.9, 3.7) * 1.8, 8, 0.6);
+  symGrp.visible = t >= 1.9;
+  symGrp.rotation.set(0, lerp(-Math.PI * 0.62, 0, land), lerp(0.35, 0, land));
+  symGrp.position.set(SC.x + lerp(-140, 0, land), SC.y, lerp(120, 0, land));
+  const wk = wink(seg(t, 3.85, 4.5)); sym.scale.set(wk.s, wk.s, 1);
+  symGrp.position.x += (EYE.x - SC.x) * (1 - wk.s); symGrp.position.y += (EYE.y - SC.y) * (1 - wk.s);
+  eye.visible = wk.d > 0.001; eye.scale.setScalar(Math.max(0.001, wk.d)); eye.position.set(EYE.x, EYE.y, 0);
+  const p1 = cubicOut(seg(t, 0.0, 2.0)), w = expoInOut(seg(t, 1.85, 3.5)), st = sineInOut(seg(t, 3.2, 4.3));
+  let yaw = lerp(-0.5, -0.3, p1); yaw = lerp(yaw, 0.32, w); yaw = lerp(yaw, 0, st);
+  let pitch = lerp(0.18, 0.1, p1); pitch = lerp(pitch, -0.08, w); pitch = lerp(pitch, 0, st);
+  const roll = Math.sin(Math.PI * w) * -0.06 * (1 - st);
+  let d = Math.exp(lerp(Math.log(R * 0.75), Math.log(R * 1.5), p1)); d = lerp(d, R * 2.6, w); d = lerp(d, dSquare * 0.82, st);
+  let tx = lerp(CUR.x, CUR.x, p1), ty = CUR.y; tx = lerp(tx, PX, w); ty = lerp(ty, PY, w);
+  const pu = expoIn(seg(t, 4.55, 5.85));
+  const toC = sineInOut(seg(t, 4.55, 5.45));
+  tx = lerp(tx, CUR.x, toC); ty = lerp(ty, CUR.y, toC);
+  d = Math.exp(lerp(Math.log(d), Math.log(dInside), pu));
+  orbitCam(tx, ty, d, yaw * (1 - pu), pitch * (1 - pu), roll);
+  lights(0.35 + 0.65 * cubicOut(seg(t, 0.6, 1.9)), t, 2.0, 4.4);
+  curLight.intensity = on ? 1500 : 0; glow.material.opacity = 0.5 * breathe * (1 - 0.6 * pu);
+}
+// END 3.0 s
+const PPU = +(Q.get('ppu') || 0.8), SX = +(Q.get('sx') || 960), SY = +(Q.get('sy') || 540);
+function shotEnd(t) {             // 3.3 s: 0–1.0 pull out of the head · 0.75–1.9 the shoulders rise (held big) · 1.5–2.9 pull to the lockup, ">" flips in · 2.9–3.3 settled
+  head.visible = glow.visible = true; symGrp.visible = true; eye.visible = false; sym.scale.set(1, 1, 1);
+  const rise = spring(seg(t, 0.75, 2.6) * 2.3, 7, 0.62);
+  bodyGrp.visible = t >= 0.75;
+  bodyGrp.position.set(BOD.x, lerp(BOD.y - 170, BOD.y, rise), lerp(-40, 0, rise));
+  bodyGrp.rotation.set(lerp(-1.1, 0, rise), 0, 0);
+  const flip = spring(seg(t, 1.45, 3.3) * 2.3, 7.5, 0.6);
+  symGrp.visible = t >= 1.45;
+  symGrp.rotation.set(0, lerp(-Math.PI * 0.62, 0, flip), 0); symGrp.position.set(SC.x + lerp(-90, 0, flip), SC.y, 0);
+  const dL = DEPTH / 2 + H / (2 * TANH * PPU);
+  const txL = (960 - SX) / PPU, tyL = (SY - 540) / PPU;
+  // stage 1: out of the head to a portrait framing of the human (head + shoulders ≈ 70 % of the frame height)
+  const HX = (CUR.x + BOD.x) / 2, HY = (CUR.y + BOD.y) / 2 - 6, dP = DEPTH / 2 + H / (2 * TANH * 4.4);   // portrait framing: 4.4 screen px per SVG unit
+  const p1 = expoOut(seg(t, 0.05, 1.25)), p2 = E2(seg(t, 1.5, 2.95));
+  let d = Math.exp(lerp(Math.log(dInside), Math.log(dP), p1)); d = Math.exp(lerp(Math.log(d), Math.log(dL), p2));
+  let tx = lerp(CUR.x, HX, sineInOut(seg(t, 0.1, 1.3))), ty = lerp(CUR.y, HY, sineInOut(seg(t, 0.1, 1.3)));
+  // land with a LENS SHIFT, not a camera translation: the camera ends on the logo's own axis and the view window slides
+  // so the origin lands at (SX, SY). A translated camera sees the extrusion's side faces of an off-axis logo (3 px on the
+  // shoulders' right edge at sx 580); on-axis, convex side faces hide behind the front caps and the silhouette = the vector.
+  tx = lerp(tx, 0, p2); ty = lerp(ty, 0, p2);
+  camera.setViewOffset(W, H, p2 * (960 - SX) * W / 1920, p2 * (540 - SY) * H / 1080, W, H);
+  const yaw = 0.22 * Math.sin(Math.PI * seg(t, 0.2, 2.95)) * (1 - seg(t, 2.4, 2.95)), pitch = -0.08 * Math.sin(Math.PI * seg(t, 0.2, 2.95)) * (1 - seg(t, 2.4, 2.95));
+  orbitCam(tx, ty, d, yaw, pitch, 0);
+  lights(1, t, 1.2, 3.0, 18);
+  curLight.intensity = 1500 * (1 - seg(t, 2.3, 2.8)); glow.material.opacity = 0.5 * (1 - seg(t, 2.2, 2.7));
+}
+function E2(x) { return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; }   // cubic in-out for the second pull
+// QA only: o3d.html?shot=look&yaw=&pitch=&d= — the ">" alone, lit, from any angle (close-ups for the modelling check)
+function shotLook() {
+  head.visible = glow.visible = false; bodyGrp.visible = false; eye.visible = false; symGrp.visible = true;
+  symGrp.rotation.set(0, 0, 0); symGrp.position.set(SC.x, SC.y, 0); sym.scale.set(1, 1, 1);
+  orbitCam(SC.x, SC.y, +(Q.get('d') || 160), +(Q.get('yaw') || 0.6), +(Q.get('pitch') || 0.2), 0);
+  lights(1, +(Q.get('sw') || 0.5) * 2.4 + 2.0, 2.0, 4.4); curLight.intensity = 0;
+}
+window.__seek = (t) => { (SHOT === 'open' ? shotOpen : SHOT === 'look' ? shotLook : shotEnd)(t); renderer.render(scene, camera); return true; };
+window.__ready = true;
+</script></body></html>

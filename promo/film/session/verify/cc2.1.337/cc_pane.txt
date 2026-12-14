@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  openhuman-human · API Usage Billing
+ ▝▝   ▝▝   /workspace/repos/openhuman/promo/film/session/cc/work
+
+⚠ Model "openhuman-human" isn't recognized · context assumed to be 1m tokens · update Claude
+  Code, or see the docs
+
+❯ Alice, quick check: are you free at 4?
+
+● Yes, 4 works. Call me.
+
+✻ Sautéed for 5s · done 3:38 PM
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

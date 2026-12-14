@@ -1,0 +1,5 @@
+# handoff_check (v3, T.end = 40, HAND = 43.3): film/frames/end/0098.jpg (last 3D frame, t=43.27) vs comp vector still at t=43.60 (EN), both cropped to x<720 (the mark; the wordmark to its right is already opening in the vector frame). Accent = apricot #FF8A5C. End shot re-rendered with --handoff comp.html (ppu 0.9, sx 579.612, sy 468.596): byte-identical to the v2 frames (the end shot is a function of t - T.end).
+3D accent box   (542, 659, 421, 530)
+vector accent   (542, 659, 421, 530)
+max edge error 0 px OK
+chevron (light, unsaturated pixels, x<640): 3D box (499, 546, 406, 480) / vector box (499, 546, 406, 480): 0 px

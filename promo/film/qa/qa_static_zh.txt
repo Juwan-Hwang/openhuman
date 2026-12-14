@@ -1,0 +1,3 @@
+# v3 final MP4
+# qa_static deliver/openhuman-launch-zh.mp4: 1380 frames at 960x540 grey; static = fewer than 60 px change by >12/255 frame to frame; runs > 0.9 s
+no static stretch

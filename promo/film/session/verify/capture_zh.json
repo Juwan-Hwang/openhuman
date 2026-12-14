@@ -1,0 +1,18 @@
+{
+ "lang": "zh",
+ "message_received": 3,
+ "aux_answered_locally": [
+  "Text(\"{\\\"title\\\":\\\"Alice，五点前能帮我看一下接\\\"}\")",
+  "Text(\"{\\\"title\\\":\\\"Alice，预发布环境还在等你审\\\"}\")"
+ ],
+ "aux_all_json": true,
+ "mkv_s": 85.03,
+ "rec_span_s": 84.74,
+ "sse_done": true,
+ "replies_whole": {
+  "alice": true,
+  "alice_mia": true,
+  "alice_sam": true
+ },
+ "ok": true
+}

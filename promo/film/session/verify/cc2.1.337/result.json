@@ -1,0 +1,9 @@
+{
+ "cc_path": "/workspace/tools/npm/bin",
+ "received_events": 1,
+ "conversation_started": 1,
+ "received_texts": [
+  "Alice, quick check: are you free at 4?"
+ ],
+ "reply_streamed_into_cc": true
+}

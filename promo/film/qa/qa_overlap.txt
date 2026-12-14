@@ -1,0 +1,4 @@
+# qa_overlap.py LANG 0 46 — every frame: no visible SSE chunk line overlaps a visible headline/caption word
+{"lang": "en", "range": [0.0, 46.0], "frames": 1380, "overlap_frames": [], "n_overlap": 0}
+{"lang": "zh", "range": [0.0, 46.0], "frames": 1380, "overlap_frames": [], "n_overlap": 0}
+QA_OV_DONE

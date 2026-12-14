@@ -1,0 +1,625 @@
+From f8ee6ef5860c05a084df9a8cbe289589c057683f Mon Sep 17 00:00:00 2001
+From: Juwan-Hwang <180104975+Juwan-Hwang@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 11:24:42 +0000
+Subject: [PATCH] sdk(dart): work on the web, no dart:io HttpClient in the
+ shared path (BUG-02)
+
+The Dart SDK made every REST call with dart:io HttpClient, which does not
+exist in Flutter web, so the web client never got past loading.
+
+- src/http_transport.dart: one httpExchange() picked by conditional import:
+  http_transport_io.dart (HttpClient, unchanged on VM/desktop),
+  http_transport_web.dart (fetch via package:web, streamed body kept for SSE),
+  http_transport_stub.dart.
+- client.dart uses httpExchange(); OpenHumanHttpException is exported.
+- pubspec: web >=1.0.0. test/http_transport_test.dart against a local server.
+---
+ sdks/dart/lib/openhuman.dart               |   1 +
+ sdks/dart/lib/src/client.dart              | 188 +++++++++------------
+ sdks/dart/lib/src/http_transport.dart      |  54 ++++++
+ sdks/dart/lib/src/http_transport_io.dart   |  43 +++++
+ sdks/dart/lib/src/http_transport_stub.dart |  12 ++
+ sdks/dart/lib/src/http_transport_web.dart  |  51 ++++++
+ sdks/dart/pubspec.lock                     |  12 +-
+ sdks/dart/pubspec.yaml                     |   1 +
+ sdks/dart/test/http_transport_test.dart    |  70 ++++++++
+ 9 files changed, 315 insertions(+), 117 deletions(-)
+ create mode 100644 sdks/dart/lib/src/http_transport.dart
+ create mode 100644 sdks/dart/lib/src/http_transport_io.dart
+ create mode 100644 sdks/dart/lib/src/http_transport_stub.dart
+ create mode 100644 sdks/dart/lib/src/http_transport_web.dart
+ create mode 100644 sdks/dart/test/http_transport_test.dart
+
+diff --git a/sdks/dart/lib/openhuman.dart b/sdks/dart/lib/openhuman.dart
+index 04eda04..ec53db6 100644
+--- a/sdks/dart/lib/openhuman.dart
++++ b/sdks/dart/lib/openhuman.dart
+@@ -22,6 +22,7 @@ library openhuman;
+ export 'src/attachments.dart';
+ export 'src/client.dart';
+ export 'src/history.dart';
++export 'src/http_transport.dart' show OpenHumanHttpException;
+ export 'src/seq_gap.dart';
+ export 'src/connection.dart';
+ export 'src/events.dart';
+diff --git a/sdks/dart/lib/src/client.dart b/sdks/dart/lib/src/client.dart
+index e6267b7..0f60c9d 100644
+--- a/sdks/dart/lib/src/client.dart
++++ b/sdks/dart/lib/src/client.dart
+@@ -41,7 +41,6 @@ library;
+ 
+ import 'dart:async';
+ import 'dart:convert';
+-import 'dart:io';
+ import 'dart:typed_data';
+ 
+ import 'attachments.dart';
+@@ -49,6 +48,7 @@ import 'capabilities.dart';
+ import 'connection.dart';
+ import 'events.dart';
+ import 'history.dart';
++import 'http_transport.dart';
+ import 'workspace.dart';
+ 
+ // ═════════════════════════════════════════════════════════════════
+@@ -124,7 +124,7 @@ class ProfileUpdate {
+ /// The server's reason in a failed request ("display_name is at most 40
+ /// characters."), or the error's own text when there is none.
+ String errorReason(Object e) {
+-  final text = e is HttpException ? e.message : e.toString();
++  final text = e is OpenHumanHttpException ? e.message : e.toString();
+   final at = text.indexOf('{');
+   if (at >= 0) {
+     try {
+@@ -891,25 +891,21 @@ class OpenHumanClient {
+     final key = _apiKey;
+     if (base == null || key == null) return false;
+ 
+-    final client = HttpClient();
+     try {
+-      final request = await client
+-          .openUrl(method, Uri.parse('$base$path'))
+-          .timeout(_httpTimeout);
+-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+-      if (body != null) {
+-        request.headers.contentType = ContentType.json;
+-        request.write(jsonEncode(body));
+-      }
+-
+-      final response = await request.close().timeout(_httpTimeout);
+-      await response.drain<void>().timeout(_httpTimeout);
+-      return response.statusCode >= 200 && response.statusCode < 300;
++      final r = await httpExchange(
++        method,
++        Uri.parse('$base$path'),
++        headers: {
++          'Authorization': 'Bearer $key',
++          if (body != null) 'Content-Type': 'application/json',
++        },
++        body: body == null ? null : utf8.encode(jsonEncode(body)),
++        timeout: _httpTimeout,
++      );
++      return r.$1 >= 200 && r.$1 < 300;
+     } catch (e) {
+       print('[OpenHuman] $method $path failed: $e');
+       return false;
+-    } finally {
+-      client.close(force: true);
+     }
+   }
+ 
+@@ -920,31 +916,29 @@ class OpenHumanClient {
+       throw StateError('fetch called before connect()');
+     }
+ 
+-    final client = HttpClient();
+-    try {
+-      // Bounded: a request that never completes would leave the caller
+-      // waiting forever with no error to report, and the caller is the
+-      // thing that decides whether history ever appears.
+-      final request =
+-          await client.getUrl(Uri.parse('$base$path')).timeout(_httpTimeout);
+-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+-      request.headers.contentType = ContentType.json;
+-      final response = await request.close().timeout(_httpTimeout);
+-      final text =
+-          await response.transform(utf8.decoder).join().timeout(_httpTimeout);
+-      if (response.statusCode != HttpStatus.ok) {
+-        throw HttpException(
+-          'GET $path failed with ${response.statusCode}: $text',
+-          uri: Uri.parse('$base$path'),
+-        );
+-      }
+-      final decoded = jsonDecode(text);
+-      return decoded is Map<String, dynamic>
+-          ? decoded
+-          : <String, dynamic>{'data': decoded};
+-    } finally {
+-      client.close(force: true);
++    // Bounded: a request that never completes would leave the caller
++    // waiting forever with no error to report, and the caller is the
++    // thing that decides whether history ever appears.
++    final r = await httpExchange(
++      'GET',
++      Uri.parse('$base$path'),
++      headers: {
++        'Authorization': 'Bearer $key',
++        'Content-Type': 'application/json',
++      },
++      timeout: _httpTimeout,
++    );
++    final text = utf8.decode(r.$2, allowMalformed: true);
++    if (r.$1 != 200) {
++      throw OpenHumanHttpException(
++        'GET $path failed with ${r.$1}: $text',
++        uri: Uri.parse('$base$path'),
++      );
+     }
++    final decoded = jsonDecode(text);
++    return decoded is Map<String, dynamic>
++        ? decoded
++        : <String, dynamic>{'data': decoded};
+   }
+ 
+   /// POST/PATCH with a JSON body that returns a decoded JSON object.
+@@ -959,32 +953,27 @@ class OpenHumanClient {
+       throw StateError('fetch called before connect()');
+     }
+ 
+-    final client = HttpClient();
+-    try {
+-      final request = await client
+-          .openUrl(method, Uri.parse('$base$path'))
+-          .timeout(_httpTimeout);
+-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+-      request.headers.contentType = ContentType.json;
+-      if (body != null) {
+-        request.write(jsonEncode(body));
+-      }
+-      final response = await request.close().timeout(_httpTimeout);
+-      final text =
+-          await response.transform(utf8.decoder).join().timeout(_httpTimeout);
+-      if (response.statusCode >= 400) {
+-        throw HttpException(
+-          '$method $path failed with ${response.statusCode}: $text',
+-          uri: Uri.parse('$base$path'),
+-        );
+-      }
+-      final decoded = jsonDecode(text);
+-      return decoded is Map<String, dynamic>
+-          ? decoded
+-          : <String, dynamic>{'data': decoded};
+-    } finally {
+-      client.close(force: true);
++    final r = await httpExchange(
++      method,
++      Uri.parse('$base$path'),
++      headers: {
++        'Authorization': 'Bearer $key',
++        'Content-Type': 'application/json',
++      },
++      body: body == null ? null : utf8.encode(jsonEncode(body)),
++      timeout: _httpTimeout,
++    );
++    final text = utf8.decode(r.$2, allowMalformed: true);
++    if (r.$1 >= 400) {
++      throw OpenHumanHttpException(
++        '$method $path failed with ${r.$1}: $text',
++        uri: Uri.parse('$base$path'),
++      );
+     }
++    final decoded = jsonDecode(text);
++    return decoded is Map<String, dynamic>
++        ? decoded
++        : <String, dynamic>{'data': decoded};
+   }
+ 
+   // ═══════════════════════════════════════════════════════════════
+@@ -1079,7 +1068,7 @@ class OpenHumanClient {
+       timeout: const Duration(minutes: 2),
+     );
+     if (r.$1 >= 400) {
+-      throw HttpException(
++      throw OpenHumanHttpException(
+         'POST /v1/me/avatar failed with ${r.$1}: ${utf8.decode(r.$2, allowMalformed: true)}',
+       );
+     }
+@@ -1114,7 +1103,7 @@ class OpenHumanClient {
+   Future<Uint8List> fileContent(String fileId) async {
+     final r = await _request('GET', '/v1/files/$fileId/content');
+     if (r.$1 != 200) {
+-      throw HttpException('GET /v1/files/$fileId/content failed with ${r.$1}');
++      throw OpenHumanHttpException('GET /v1/files/$fileId/content failed with ${r.$1}');
+     }
+     return r.$2;
+   }
+@@ -1151,7 +1140,7 @@ class OpenHumanClient {
+     );
+     final j = _decodeObject(r.$2);
+     if (r.$1 >= 400) {
+-      throw HttpException('POST /v1/files failed with ${r.$1}: ${r.$2.length}');
++      throw OpenHumanHttpException('POST /v1/files failed with ${r.$1}: ${r.$2.length}');
+     }
+     return StoredFileInfo.fromJson(j);
+   }
+@@ -1270,49 +1259,26 @@ class OpenHumanClient {
+     if (base == null || key == null) {
+       throw StateError('fetch called before connect()');
+     }
+-    final client = HttpClient();
+-    try {
+-      final request = await client
+-          .openUrl(method, Uri.parse('$base$path'))
+-          .timeout(timeout);
+-      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+-      Uint8List? payload;
+-      if (json != null) {
+-        request.headers.contentType = ContentType.json;
+-        payload = utf8.encode(jsonEncode(json));
+-      } else if (body != null) {
+-        request.headers.set(
+-          HttpHeaders.contentTypeHeader,
+-          contentType ?? 'application/octet-stream',
+-        );
+-        payload = body;
+-      }
+-      if (payload != null) {
+-        if (onProgress == null) {
+-          request.add(payload);
+-        } else {
+-          // In slices, flushed one at a time, so the caller can show how
+-          // far the upload got.
+-          request.contentLength = payload.length;
+-          const slice = 64 * 1024;
+-          onProgress(0, payload.length);
+-          for (var i = 0; i < payload.length; i += slice) {
+-            final end = i + slice < payload.length ? i + slice : payload.length;
+-            request.add(Uint8List.sublistView(payload, i, end));
+-            await request.flush().timeout(timeout);
+-            onProgress(end, payload.length);
+-          }
+-        }
+-      }
+-      final response = await request.close().timeout(timeout);
+-      final out = BytesBuilder(copy: false);
+-      await for (final chunk in response.timeout(timeout)) {
+-        out.add(chunk);
+-      }
+-      return (response.statusCode, out.takeBytes());
+-    } finally {
+-      client.close(force: true);
++    Uint8List? payload;
++    String? type;
++    if (json != null) {
++      type = 'application/json';
++      payload = utf8.encode(jsonEncode(json));
++    } else if (body != null) {
++      type = contentType ?? 'application/octet-stream';
++      payload = body;
+     }
++    return httpExchange(
++      method,
++      Uri.parse('$base$path'),
++      headers: {
++        'Authorization': 'Bearer $key',
++        if (type != null) 'Content-Type': type,
++      },
++      body: payload,
++      timeout: timeout,
++      onProgress: onProgress,
++    );
+   }
+ 
+   /// Release all resources.
+diff --git a/sdks/dart/lib/src/http_transport.dart b/sdks/dart/lib/src/http_transport.dart
+new file mode 100644
+index 0000000..d2c6c6a
+--- /dev/null
++++ b/sdks/dart/lib/src/http_transport.dart
+@@ -0,0 +1,54 @@
++/// One HTTP exchange for the SDK's REST calls (history, files, rename,
++/// invites...), on any platform.
++///
++/// The SDK used `dart:io`'s `HttpClient` directly, which does not exist in
++/// a browser: on the web build every REST call threw, so the console showed
++/// "无法加载" for the conversation list and history while the WebSocket
++/// (which already had a conditional import) worked. The exchange now goes
++/// through `HttpClient` on native platforms and `XMLHttpRequest` in the
++/// browser, chosen at compile time.
++library;
++
++import 'dart:typed_data';
++
++import 'http_transport_stub.dart'
++    if (dart.library.io) 'http_transport_io.dart'
++    if (dart.library.js_interop) 'http_transport_web.dart' as impl;
++
++/// An HTTP request that came back with an error status, or failed.
++///
++/// Platform-neutral stand-in for `dart:io`'s `HttpException`.
++class OpenHumanHttpException implements Exception {
++  /// What failed, including the status and the server's text.
++  final String message;
++
++  /// The request's URL, when known.
++  final Uri? uri;
++
++  const OpenHumanHttpException(this.message, {this.uri});
++
++  @override
++  String toString() =>
++      'OpenHumanHttpException: $message${uri == null ? '' : ', uri = $uri'}';
++}
++
++/// Send [method] to [uri] with [headers] and an optional [body]; returns
++/// the status code and the response bytes. Throws on a network failure or
++/// when [timeout] passes. [onProgress] reports upload progress where the
++/// platform can tell it.
++Future<(int, Uint8List)> httpExchange(
++  String method,
++  Uri uri, {
++  Map<String, String> headers = const {},
++  Uint8List? body,
++  required Duration timeout,
++  void Function(int sent, int total)? onProgress,
++}) =>
++    impl.httpExchange(
++      method,
++      uri,
++      headers: headers,
++      body: body,
++      timeout: timeout,
++      onProgress: onProgress,
++    );
+diff --git a/sdks/dart/lib/src/http_transport_io.dart b/sdks/dart/lib/src/http_transport_io.dart
+new file mode 100644
+index 0000000..a721efb
+--- /dev/null
++++ b/sdks/dart/lib/src/http_transport_io.dart
+@@ -0,0 +1,43 @@
++import 'dart:io';
++import 'dart:typed_data';
++
++/// Native platforms: `dart:io`'s `HttpClient`, as before.
++Future<(int, Uint8List)> httpExchange(
++  String method,
++  Uri uri, {
++  Map<String, String> headers = const {},
++  Uint8List? body,
++  required Duration timeout,
++  void Function(int sent, int total)? onProgress,
++}) async {
++  final client = HttpClient();
++  try {
++    final request = await client.openUrl(method, uri).timeout(timeout);
++    headers.forEach(request.headers.set);
++    if (body != null) {
++      if (onProgress == null) {
++        request.add(body);
++      } else {
++        // In slices, flushed one at a time, so the caller can show how far
++        // the upload got.
++        request.contentLength = body.length;
++        const slice = 64 * 1024;
++        onProgress(0, body.length);
++        for (var i = 0; i < body.length; i += slice) {
++          final end = i + slice < body.length ? i + slice : body.length;
++          request.add(Uint8List.sublistView(body, i, end));
++          await request.flush().timeout(timeout);
++          onProgress(end, body.length);
++        }
++      }
++    }
++    final response = await request.close().timeout(timeout);
++    final out = BytesBuilder(copy: false);
++    await for (final chunk in response.timeout(timeout)) {
++      out.add(chunk);
++    }
++    return (response.statusCode, out.takeBytes());
++  } finally {
++    client.close(force: true);
++  }
++}
+diff --git a/sdks/dart/lib/src/http_transport_stub.dart b/sdks/dart/lib/src/http_transport_stub.dart
+new file mode 100644
+index 0000000..9f4995a
+--- /dev/null
++++ b/sdks/dart/lib/src/http_transport_stub.dart
+@@ -0,0 +1,12 @@
++import 'dart:typed_data';
++
++/// Neither `dart:io` nor `dart:js_interop`: no HTTP available.
++Future<(int, Uint8List)> httpExchange(
++  String method,
++  Uri uri, {
++  Map<String, String> headers = const {},
++  Uint8List? body,
++  required Duration timeout,
++  void Function(int sent, int total)? onProgress,
++}) =>
++    throw UnsupportedError('No HTTP client on this platform');
+diff --git a/sdks/dart/lib/src/http_transport_web.dart b/sdks/dart/lib/src/http_transport_web.dart
+new file mode 100644
+index 0000000..15c7ee1
+--- /dev/null
++++ b/sdks/dart/lib/src/http_transport_web.dart
+@@ -0,0 +1,51 @@
++import 'dart:async';
++import 'dart:js_interop';
++import 'dart:typed_data';
++
++import 'package:web/web.dart' as web;
++
++/// Browsers: `XMLHttpRequest` (it reports upload progress, which `fetch`
++/// does not). The web console is served from the server's own origin
++/// (deploy/nginx), so these are same-origin requests and need no CORS.
++Future<(int, Uint8List)> httpExchange(
++  String method,
++  Uri uri, {
++  Map<String, String> headers = const {},
++  Uint8List? body,
++  required Duration timeout,
++  void Function(int sent, int total)? onProgress,
++}) {
++  final done = Completer<(int, Uint8List)>();
++  final xhr = web.XMLHttpRequest();
++  xhr.open(method, uri.toString());
++  xhr.responseType = 'arraybuffer';
++  headers.forEach((k, v) => xhr.setRequestHeader(k, v));
++  if (onProgress != null && body != null) {
++    final total = body.length;
++    onProgress(0, total);
++    xhr.upload.onprogress = ((web.ProgressEvent e) {
++      onProgress(e.loaded.clamp(0, total), total);
++    }).toJS;
++  }
++  xhr.onload = ((web.Event _) {
++    final r = xhr.response;
++    final bytes =
++        r == null ? Uint8List(0) : (r as JSArrayBuffer).toDart.asUint8List();
++    if (!done.isCompleted) done.complete((xhr.status, bytes));
++  }).toJS;
++  xhr.onerror = ((web.Event _) {
++    if (!done.isCompleted) {
++      done.completeError(
++          StateError('$method $uri failed: network error (CORS or offline)'));
++    }
++  }).toJS;
++  if (body == null) {
++    xhr.send();
++  } else {
++    xhr.send(body.toJS);
++  }
++  return done.future.timeout(timeout, onTimeout: () {
++    xhr.abort();
++    throw TimeoutException('$method $uri timed out', timeout);
++  });
++}
+diff --git a/sdks/dart/pubspec.lock b/sdks/dart/pubspec.lock
+index ed798b4..1434d19 100644
+--- a/sdks/dart/pubspec.lock
++++ b/sdks/dart/pubspec.lock
+@@ -530,21 +530,21 @@ packages:
+     source: hosted
+     version: "1.2.1"
+   web:
+-    dependency: transitive
++    dependency: "direct main"
+     description:
+       name: web
+-      sha256: "97da13628db363c635202ad97068d47c5b8aa555808e7a9411963c533b449b27"
++      sha256: e119e82ac4795c7925103b7cf3768191f33941b99e7ccffbd6c645201d9f606b
+       url: "https://pub.dev"
+     source: hosted
+-    version: "0.5.1"
++    version: "1.1.2"
+   web_socket_channel:
+     dependency: "direct main"
+     description:
+       name: web_socket_channel
+-      sha256: "58c6666b342a38816b2e7e50ed0f1e261959630becd4c879c4f26bfa14aa5a42"
++      sha256: d88238e5eac9a42bb43ca4e721edba3c08c6354d4a53063afaa568516217621b
+       url: "https://pub.dev"
+     source: hosted
+-    version: "2.4.5"
++    version: "2.4.0"
+   webkit_inspection_protocol:
+     dependency: transitive
+     description:
+@@ -562,4 +562,4 @@ packages:
+     source: hosted
+     version: "3.1.3"
+ sdks:
+-  dart: ">=3.11.0 <4.0.0"
++  dart: ">=3.13.0 <4.0.0"
+diff --git a/sdks/dart/pubspec.yaml b/sdks/dart/pubspec.yaml
+index 9c69fe0..a107180 100644
+--- a/sdks/dart/pubspec.yaml
++++ b/sdks/dart/pubspec.yaml
+@@ -11,6 +11,7 @@ environment:
+ 
+ dependencies:
+   web_socket_channel: ^2.4.0
++  web: ">=1.0.0 <2.0.0"
+   freezed_annotation: ^2.4.0
+   json_annotation: ^4.8.0
+ 
+diff --git a/sdks/dart/test/http_transport_test.dart b/sdks/dart/test/http_transport_test.dart
+new file mode 100644
+index 0000000..8601c22
+--- /dev/null
++++ b/sdks/dart/test/http_transport_test.dart
+@@ -0,0 +1,70 @@
++// The SDK's REST calls go through one platform-neutral exchange. On the
++// web build `dart:io` does not exist; a direct `HttpClient` use anywhere in
++// the shared code made every history/list call throw there ("无法加载").
++import 'dart:convert';
++import 'dart:io';
++import 'dart:typed_data';
++
++import 'package:openhuman_sdk_dart/src/http_transport.dart';
++import 'package:test/test.dart';
++
++void main() {
++  test('no shared SDK source imports dart:io (web builds must compile)', () {
++    final offenders = Directory('lib')
++        .listSync(recursive: true)
++        .whereType<File>()
++        .where((f) => f.path.endsWith('.dart'))
++        .where((f) => !f.path.endsWith('_io.dart'))
++        .where((f) => f.readAsStringSync().contains("import 'dart:io'"))
++        .map((f) => f.path)
++        .toList();
++    expect(offenders, isEmpty);
++  });
++
++  group('httpExchange (native)', () {
++    late HttpServer server;
++    final seen = <String, String>{};
++
++    setUp(() async {
++      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
++      server.listen((req) async {
++        seen['method'] = req.method;
++        seen['auth'] = req.headers.value('authorization') ?? '';
++        final body = await utf8.decoder.bind(req).join();
++        seen['body'] = body;
++        req.response.statusCode = req.uri.path == '/missing' ? 404 : 200;
++        req.response.write('{"ok":true}');
++        await req.response.close();
++      });
++    });
++    tearDown(() => server.close(force: true));
++
++    Uri at(String p) => Uri.parse('http://127.0.0.1:${server.port}$p');
++
++    test('sends method, headers and body; returns status and bytes', () async {
++      final r = await httpExchange('POST', at('/x'),
++          headers: {'Authorization': 'Bearer k'},
++          body: Uint8List.fromList(utf8.encode('hi')),
++          timeout: const Duration(seconds: 5));
++      expect(r.$1, 200);
++      expect(utf8.decode(r.$2), '{"ok":true}');
++      expect(seen, {'method': 'POST', 'auth': 'Bearer k', 'body': 'hi'});
++    });
++
++    test('an error status is returned, not thrown', () async {
++      final r = await httpExchange('GET', at('/missing'),
++          timeout: const Duration(seconds: 5));
++      expect(r.$1, 404);
++    });
++
++    test('upload progress reaches the whole body', () async {
++      final calls = <int>[];
++      await httpExchange('PUT', at('/u'),
++          body: Uint8List(200 * 1024),
++          timeout: const Duration(seconds: 5),
++          onProgress: (s, t) => calls.add(s));
++      expect(calls.first, 0);
++      expect(calls.last, 200 * 1024);
++    });
++  });
++}
+-- 
+2.47.3
+

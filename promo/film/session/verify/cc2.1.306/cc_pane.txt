@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.306
+▝▜██████▀  openhuman-human · API Usage Billing
+ ▝▝   ▝▝   /workspace/repos/openhuman/promo/film/session/cc/work
+
+⚠ Model "openhuman-human" isn't recognized · context assumed to be 200k tokens · update
+  Claude Code, or see the docs
+
+❯ Alice, quick check: are you free at 4?
+
+● Yes, 4 works. Call me.
+
+✻ Cogitated for 8s · done 10:39 AM
+
+
+
+
+
+
+  tmux detected · scroll with PgUp/PgDn · or add 'set -g mouse on' to ~/.tmux.conf for wh…
+────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

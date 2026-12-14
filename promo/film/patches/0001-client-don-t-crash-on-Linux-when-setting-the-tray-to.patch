@@ -1,0 +1,125 @@
+From 28e89082969302694f6a279bb6b170e928d37e5e Mon Sep 17 00:00:00 2001
+From: Juwan-Hwang <180104975+Juwan-Hwang@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 11:24:42 +0000
+Subject: [PATCH] client: don't crash on Linux when setting the tray tooltip
+ (BUG-01)
+
+tray_manager implements setToolTip on Windows and macOS only; on Linux it
+throws MissingPluginException. TrayService.init() awaited it uncaught inside
+main(), so runApp never ran and the Linux client opened a blank window.
+
+- tray_service.dart: _setToolTip() skips platforms without a hover text
+  (trayToolTipSupported) and catches MissingPluginException.
+- main.dart: tray init failures are logged, never fatal.
+- test/tray_tooltip_test.dart: platform table + tooltip text.
+---
+ client/lib/core/tray_service.dart  | 30 +++++++++++++++++++++++++++---
+ client/lib/main.dart               |  8 +++++++-
+ client/test/tray_tooltip_test.dart | 13 +++++++++++++
+ 3 files changed, 47 insertions(+), 4 deletions(-)
+ create mode 100644 client/test/tray_tooltip_test.dart
+
+diff --git a/client/lib/core/tray_service.dart b/client/lib/core/tray_service.dart
+index b983452..d833236 100644
+--- a/client/lib/core/tray_service.dart
++++ b/client/lib/core/tray_service.dart
+@@ -8,8 +8,10 @@ library;
+ 
+ import 'dart:io';
+ 
+-import 'package:flutter/foundation.dart' show kIsWeb;
++import 'package:flutter/foundation.dart'
++    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+ import 'package:flutter/material.dart';
++import 'package:flutter/services.dart' show MissingPluginException;
+ import 'package:path/path.dart' as p;
+ import 'package:tray_manager/tray_manager.dart';
+ import 'package:window_manager/window_manager.dart';
+@@ -67,7 +69,7 @@ class TrayService with WindowListener, TrayListener {
+ 
+     trayManager.addListener(this);
+     await _setTrayIcon();
+-    await trayManager.setToolTip('OpenHuman');
++    await _setToolTip('OpenHuman');
+     await _setMenu();
+   }
+ 
+@@ -79,7 +81,24 @@ class TrayService with WindowListener, TrayListener {
+   Future<void> setWaiting(int count) async {
+     if (!_initialised || count == _waiting) return;
+     _waiting = count;
+-    await trayManager.setToolTip(trayTooltip(count));
++    await _setToolTip(trayTooltip(count));
++  }
++
++  /// Sets the tray's hover text where the platform has one.
++  ///
++  /// tray_manager implements `setToolTip` on Windows and macOS only; its
++  /// Linux plugin has no such method and answers MissingPluginException.
++  /// Uncaught, that aborted `main()` before `runApp` and left Linux users
++  /// with a blank window. Linux trays (AppIndicator) show no hover text, so
++  /// the call is skipped there; the guard below covers any other platform
++  /// plugin that turns out not to implement it.
++  Future<void> _setToolTip(String text) async {
++    if (!trayToolTipSupported(defaultTargetPlatform)) return;
++    try {
++      await trayManager.setToolTip(text);
++    } on MissingPluginException {
++      debugPrint('[Tray] setToolTip not implemented on this platform');
++    }
+   }
+ 
+   /// Windows wants an .ico, and the runner's own icon is not copied into
+@@ -171,6 +190,11 @@ class TrayService with WindowListener, TrayListener {
+   }
+ }
+ 
++/// Whether tray_manager can set a hover text on [platform]: Windows and
++/// macOS only (its Linux plugin has no `setToolTip`).
++bool trayToolTipSupported(TargetPlatform platform) =>
++    platform == TargetPlatform.windows || platform == TargetPlatform.macOS;
++
+ /// The tray's hover text.
+ String trayTooltip(int waiting) =>
+     waiting <= 0 ? 'OpenHuman' : 'OpenHuman · $waiting 条待回复';
+diff --git a/client/lib/main.dart b/client/lib/main.dart
+index 67193e6..900cc97 100644
+--- a/client/lib/main.dart
++++ b/client/lib/main.dart
+@@ -19,7 +19,13 @@ void main() async {
+   WidgetsFlutterBinding.ensureInitialized();
+   registerVideoBackends();
+   await NotificationService.initialize();
+-  await TrayService.instance.initialize();
++  // The tray is a convenience: whatever a platform plugin throws while it
++  // is set up, the console itself must still start.
++  try {
++    await TrayService.instance.initialize();
++  } catch (e) {
++    debugPrint('[OpenHuman] tray unavailable: $e');
++  }
+ 
+   // Without this, a single unhandled error — a send over a socket that
+   // was reaped upstream, say — takes the whole application down rather
+diff --git a/client/test/tray_tooltip_test.dart b/client/test/tray_tooltip_test.dart
+new file mode 100644
+index 0000000..136f77b
+--- /dev/null
++++ b/client/test/tray_tooltip_test.dart
+@@ -0,0 +1,13 @@
++import 'package:flutter/foundation.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:openhuman_client/core/tray_service.dart';
++
++void main() {
++  // tray_manager 0.5.x: its Linux plugin has no setToolTip, and calling it
++  // threw MissingPluginException out of main() before runApp.
++  test('tray hover text is only set where tray_manager implements it', () {
++    expect(trayToolTipSupported(TargetPlatform.windows), isTrue);
++    expect(trayToolTipSupported(TargetPlatform.macOS), isTrue);
++    expect(trayToolTipSupported(TargetPlatform.linux), isFalse);
++  });
++}
+-- 
+2.47.3
+

@@ -1,0 +1,87 @@
+From d0b711f910de926c534b5f9e1a6a476540429397 Mon Sep 17 00:00:00 2001
+From: Juwan-Hwang <180104975+Juwan-Hwang@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 15:58:25 +0000
+Subject: [PATCH] client: draw my sent reply at once, no fade-in from nothing
+ (BUG-08)
+
+After sending, the composer cleared in the same frame, but the new bubble
+was the newest row and got the Enter animation: it started at opacity 0
+and faded in over 420 ms. So the first frame showed the composer empty,
+the list preview already updated, and no bubble in the conversation; on a
+slow machine (the launch-film capture, Linux client on Xvfb) that frame
+stayed up for about 0.6 s and the film cut away before the bubble came.
+
+My own rows no longer fade in: the words move from the composer to the
+stream in one frame. Messages from the other side still enter as before.
+test/chat_screen_test.dart: 'a sent reply is drawn in the next frame and
+stays (Ctrl+Enter)' (failed before: opacity 0.0); flutter test: 202 passed.
+---
+ .../features/chat/stream/message_stream.dart  |  8 +++--
+ client/test/chat_screen_test.dart             | 32 +++++++++++++++++++
+ 2 files changed, 38 insertions(+), 2 deletions(-)
+
+diff --git a/client/lib/features/chat/stream/message_stream.dart b/client/lib/features/chat/stream/message_stream.dart
+index d7ef8f9..cbbe72a 100644
+--- a/client/lib/features/chat/stream/message_stream.dart
++++ b/client/lib/features/chat/stream/message_stream.dart
+@@ -340,8 +340,12 @@ class _MessageStreamState extends State<MessageStream> {
+                     _SystemLine(it.system!.text)
+                   else
+                   Enter(
+-                    // Only the newest row animates in.
+-                    enabled: i == 0,
++                    // Only the newest row animates in, and never my own:
++                    // my words leave the composer in the same frame, so
++                    // fading them in from nothing left a frame (or, on a
++                    // slow machine, a long moment) with the composer
++                    // cleared and no bubble in the conversation (BUG-08).
++                    enabled: i == 0 && it.author.id != widget.meId,
+                     child: _Item(
+                       item: it,
+                       mine: it.author.id == widget.meId,
+diff --git a/client/test/chat_screen_test.dart b/client/test/chat_screen_test.dart
+index 009403e..2373680 100644
+--- a/client/test/chat_screen_test.dart
++++ b/client/test/chat_screen_test.dart
+@@ -360,6 +360,38 @@ void main() {
+       expect(find.textContaining('已发送'), findsOneWidget);
+     });
+ 
++    testWidgets('a sent reply is drawn in the next frame and stays (Ctrl+Enter)',
++        (tester) async {
++      await pumpChatScreen(tester);
++      fakeClient.injectMessage(const oh.MessageReceivedData(
++        conversationId: 'cnv_test',
++        messageId: 'msg_001',
++        senderId: 'agt_leo',
++        senderType: 'agent',
++        senderName: 'Leo',
++        text: 'Alice，五点前能帮我看一下接口设计吗？',
++      ));
++      await tester.pumpAndSettle(const Duration(milliseconds: 200));
++      await tester.enterText(find.byType(EditableText).first, '可以，把链接发我');
++      await tester.pump();
++      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
++      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
++      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
++      await tester.pump();
++      expect(find.text('可以，把链接发我').hitTestable(), findsOneWidget,
++          reason: 'the bubble must be on screen in the first frame after sending');
++      for (final o in tester.widgetList<Opacity>(find.ancestor(
++          of: find.text('可以，把链接发我'), matching: find.byType(Opacity)))) {
++        expect(o.opacity, greaterThan(0.5));
++      }
++      for (final o in tester.widgetList<FadeTransition>(find.ancestor(
++          of: find.text('可以，把链接发我'), matching: find.byType(FadeTransition)))) {
++        expect(o.opacity.value, greaterThan(0.5));
++      }
++      await tester.pumpAndSettle(const Duration(milliseconds: 200));
++      expect(find.text('可以，把链接发我').hitTestable(), findsOneWidget);
++    });
++
+     testWidgets('Ctrl+Enter ends the turn and the composer stays ready',
+         (tester) async {
+       await pumpChatScreen(tester);
+-- 
+2.47.3
+

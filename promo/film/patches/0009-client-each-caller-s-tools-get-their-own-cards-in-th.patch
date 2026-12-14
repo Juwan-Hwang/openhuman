@@ -1,0 +1,200 @@
+From b2ca61d8069ed7b4c878e056268f96808f99424e Mon Sep 17 00:00:00 2001
+From: Juwan-Hwang <180104975+Juwan-Hwang@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 18:42:24 +0000
+Subject: [PATCH] client: each caller's tools get their own cards in the
+ details pane (BUG-09)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The tool cards in the details pane had no key, so when Alice switched from
+one caller to another Flutter kept each card's State by position: Codex's
+exec_command showed Claude Code's Agent form, the third card showed Leo's
+open Bash form with 'npm test' typed in and its result, and 执行 sent that
+input to the other caller's tool. Key each card by (agent, conversation,
+tool) and watch the active conversation instead of reading it once.
+
+Test: test/runtime_tools_switch_test.dart (failed before: 'npm test' still
+shown under Mia's tools).
+---
+ .../features/chat/agent_runtime_panel.dart    |  14 +-
+ client/test/runtime_tools_switch_test.dart    | 126 ++++++++++++++++++
+ 2 files changed, 139 insertions(+), 1 deletion(-)
+ create mode 100644 client/test/runtime_tools_switch_test.dart
+
+diff --git a/client/lib/features/chat/agent_runtime_panel.dart b/client/lib/features/chat/agent_runtime_panel.dart
+index 869cd98..6a70e35 100644
+--- a/client/lib/features/chat/agent_runtime_panel.dart
++++ b/client/lib/features/chat/agent_runtime_panel.dart
+@@ -271,6 +271,8 @@ class RuntimeTools extends ConsumerWidget {
+     final theme = Theme.of(context);
+     final ctx = data.context;
+     final prompt = ctx?['system_prompt'];
++    // Watched, not read: the pane outlives a switch of conversation.
++    final conversationId = ref.watch(activeConversationIdProvider);
+     final model = ctx?['model'];
+     return Column(
+       crossAxisAlignment: CrossAxisAlignment.stretch,
+@@ -286,9 +288,18 @@ class RuntimeTools extends ConsumerWidget {
+         else
+           for (final cap in data.capabilities)
+             _ToolCard(
++              // One card per (caller, tool). Without a key Flutter reused
++              // each card's State by position when the pane switched to
++              // another caller: the third card kept the previous caller's
++              // open form, its typed input and its result, under the new
++              // caller's tool name, and 执行 sent that input to that tool.
++              key: ValueKey(
++                'tool:${data.agentId}:$conversationId:'
++                '${cap['id'] ?? cap['name']}',
++              ),
+               capability: cap,
+               theme: theme,
+-              conversationId: ref.read(activeConversationIdProvider),
++              conversationId: conversationId,
+             ),
+         if (prompt != null) ...[
+           const SizedBox(height: Sp.x2),
+@@ -315,6 +326,7 @@ class RuntimeTools extends ConsumerWidget {
+ 
+ class _ToolCard extends ConsumerStatefulWidget {
+   const _ToolCard({
++    super.key,
+     required this.capability,
+     required this.theme,
+     required this.conversationId,
+diff --git a/client/test/runtime_tools_switch_test.dart b/client/test/runtime_tools_switch_test.dart
+new file mode 100644
+index 0000000..742f965
+--- /dev/null
++++ b/client/test/runtime_tools_switch_test.dart
+@@ -0,0 +1,126 @@
++// The caller's tools in the details pane, across a switch of conversation.
++//
++// BUG-09: the tool cards had no key, so when the pane moved from one caller
++// to another Flutter kept each card's State by position. The third card of
++// the new caller (Codex's `list_mcp_resources`) still showed the previous
++// caller's open `Bash` form with "npm test" typed in and its result, and
++// 执行 sent `{"command": "npm test"}` to `list_mcp_resources` on the wrong
++// caller's tool.
++
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:openhuman_client/app/theme.dart';
++import 'package:openhuman_client/core/sdk_provider.dart';
++import 'package:openhuman_client/features/chat/agent_runtime_panel.dart';
++import 'package:openhuman_sdk_dart/openhuman.dart' as oh;
++
++import 'visual/harness.dart';
++
++class _Calls extends FakeClient {
++  final invoked = <Map<String, dynamic>>[];
++
++  @override
++  Future<String> invokeTool(
++    String conversationId,
++    String toolId,
++    dynamic input, {
++    String? text,
++    String? target,
++    String? invocationId,
++  }) async {
++    invoked.add({'conversation': conversationId, 'tool': toolId, 'input': input});
++    return invocationId ?? 'inv_test';
++  }
++}
++
++Map<String, dynamic> _tool(String id, String field) => {
++      'id': id,
++      'name': id,
++      'description': id,
++      'input_schema': {
++        'type': 'object',
++        'properties': {
++          field: {'type': 'string', 'description': '$field of $id'},
++        },
++        'required': [field],
++      },
++    };
++
++final _leo = oh.CapabilityUpdatedData(agentId: 'agt_leo', capabilities: [
++  _tool('Agent', 'prompt'),
++  _tool('AskUserQuestion', 'questions'),
++  _tool('Bash', 'command'),
++]);
++final _mia = oh.CapabilityUpdatedData(agentId: 'agt_mia', capabilities: [
++  _tool('exec_command', 'cmd'),
++  _tool('write_stdin', 'chars'),
++  _tool('list_mcp_resources', 'server'),
++]);
++
++void main() {
++  testWidgets('switching caller gives the new caller its own, fresh tool cards',
++      (tester) async {
++    tester.view.physicalSize = const Size(420, 1600);
++    tester.view.devicePixelRatio = 1;
++    addTearDown(tester.view.reset);
++    final fake = _Calls();
++    final c = ProviderContainer(overrides: [
++      openHumanClientProvider.overrideWithValue(fake),
++      connectionStateProvider
++          .overrideWith((ref) => Stream.value(oh.ConnectionState.connected)),
++    ]);
++    addTearDown(c.dispose);
++    final data = ValueNotifier(_leo);
++    c.read(activeConversationIdProvider.notifier).state = 'cnv_leo';
++    await tester.pumpWidget(UncontrolledProviderScope(
++      container: c,
++      child: MaterialApp(
++        theme: darkTheme,
++        home: Scaffold(
++          body: SingleChildScrollView(
++            child: ValueListenableBuilder<oh.CapabilityUpdatedData>(
++              valueListenable: data,
++              builder: (_, d, __) => RuntimeTools(data: d),
++            ),
++          ),
++        ),
++      ),
++    ));
++    await tester.pumpAndSettle();
++
++    // Leo's Bash: open it, type a command.
++    await tester.tap(find.text('Bash'));
++    await tester.pumpAndSettle();
++    await tester.enterText(find.byType(TextField).first, 'npm test');
++    await tester.pumpAndSettle();
++    expect(find.text('npm test'), findsOneWidget);
++
++    // Alice opens Mia's conversation: the pane now shows Mia's tools.
++    c.read(activeConversationIdProvider.notifier).state = 'cnv_mia';
++    data.value = _mia;
++    await tester.pumpAndSettle();
++
++    expect(find.text('list_mcp_resources'), findsOneWidget);
++    // Nothing of Leo's card survives under Mia's tool: no open form, no input.
++    expect(find.text('npm test'), findsNothing);
++    expect(find.byType(TextField), findsNothing);
++    expect(find.textContaining('command of Bash'), findsNothing);
++
++    // And Mia's own tool runs with Mia's own form, on Mia's conversation.
++    await tester.tap(find.text('exec_command'));
++    await tester.pumpAndSettle();
++    expect(find.textContaining('cmd of exec_command'), findsOneWidget);
++    await tester.enterText(find.byType(TextField).first, 'cat staging.yaml');
++    await tester.pumpAndSettle();
++    await tester.tap(find.text('执行'));
++    await tester.pumpAndSettle();
++    expect(fake.invoked, [
++      {
++        'conversation': 'cnv_mia',
++        'tool': 'exec_command',
++        'input': {'cmd': 'cat staging.yaml'},
++      },
++    ]);
++  });
++}
+-- 
+2.47.3
+

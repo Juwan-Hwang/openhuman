@@ -1,0 +1,133 @@
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+x-accel-buffering: no
+transfer-encoding: chunked
+date: Fri, 11 Dec 2026 17:00:09 GMT
+
+FC
+event: message_start
+data: {"message":{"content":[],"created":1797008409,"id":"msg_990f6a0675dd4f58bb12e2c9c8498788","model":"openhuman-human","role":"assistant","type":"message","usage":{"input_tokens":764,"output_tokens":0}},"type":"message_start"}
+
+
+75
+event: content_block_start
+data: {"content_block":{"text":"","type":"text"},"index":0,"type":"content_block_start"}
+
+
+9B
+event: content_block_delta
+data: {"delta":{"text":"{\"title\":\"Alice, got 10 minutes to\"}","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+49
+event: content_block_stop
+data: {"index":0,"type":"content_block_stop"}
+
+
+87
+event: message_delta
+data: {"delta":{"stop_reason":"end_turn"},"type":"message_delta","usage":{"input_tokens":764,"output_tokens":0}}
+
+
+33
+event: message_stop
+data: {"type":"message_stop"}
+
+
+0
+
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+x-accel-buffering: no
+transfer-encoding: chunked
+date: Fri, 11 Dec 2026 17:00:27 GMT
+
+FE
+event: message_start
+data: {"message":{"content":[],"created":1797008427,"id":"msg_ddc9c7e9e57a47fb877fccd47606a3fc","model":"openhuman-human","role":"assistant","type":"message","usage":{"input_tokens":12433,"output_tokens":0}},"type":"message_start"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+75
+event: content_block_start
+data: {"content_block":{"text":"","type":"text"},"index":0,"type":"content_block_start"}
+
+
+77
+event: content_block_delta
+data: {"delta":{"text":"Ran ","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+78
+event: content_block_delta
+data: {"delta":{"text":"your ","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+7A
+event: content_block_delta
+data: {"delta":{"text":"tests: ","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+77
+event: content_block_delta
+data: {"delta":{"text":"all ","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+75
+event: content_block_delta
+data: {"delta":{"text":"4 ","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+79
+event: content_block_delta
+data: {"delta":{"text":"pass. ","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+78
+event: content_block_delta
+data: {"delta":{"text":"Ship ","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+76
+event: content_block_delta
+data: {"delta":{"text":"it.","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+49
+event: content_block_stop
+data: {"index":0,"type":"content_block_stop"}
+
+
+8A
+event: message_delta
+data: {"delta":{"stop_reason":"end_turn"},"type":"message_delta","usage":{"input_tokens":12433,"output_tokens":12}}
+
+
+33
+event: message_stop
+data: {"type":"message_stop"}
+
+
+0
+

@@ -1,0 +1,11 @@
+{
+ "codex_requests": [],
+ "received_events": 1,
+ "received_texts": [
+  "Alice, is the staging deploy still waiting on your review?"
+ ],
+ "received_kinds": [
+  "chat"
+ ],
+ "reply_streamed_into_codex": true
+}

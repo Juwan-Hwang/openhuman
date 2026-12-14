@@ -1,0 +1,9 @@
+POST /v1/chat/completions HTTP/1.1
+Host: 127.0.0.1:18081
+User-Agent: curl/8.14.1
+Accept: */*
+Authorization: Bearer ohk_91cf8•••••••••••••••••••••••••••
+Content-Type: application/json
+Content-Length: 123
+
+{"model": "openhuman-human", "messages": [{"role": "user", "content": "Alice，明天一起吃午饭？"}], "stream": true}

@@ -1,0 +1,26 @@
+# qa_accent film/out/frames_en --accent FF8A5C --allow 0-6.6 39.4-46 (3D bookends: the apricot head fills the frame by design)
+  16.90s  accent blobs=6  area=0.02%
+  17.00s  accent blobs=4  area=0.02%
+  17.10s  accent blobs=4  area=0.02%
+  17.20s  accent blobs=4  area=0.02%
+  17.30s  accent blobs=4  area=0.02%
+  17.40s  accent blobs=4  area=0.02%
+  17.50s  accent blobs=4  area=0.02%
+  17.60s  accent blobs=4  area=0.02%
+  17.70s  accent blobs=4  area=0.02%
+  17.80s  accent blobs=5  area=0.02%
+  23.90s  accent blobs=6  area=0.03%
+  25.80s  accent blobs=2  area=0.18%
+  25.90s  accent blobs=2  area=0.18%
+  26.00s  accent blobs=3  area=0.18%
+  26.20s  accent blobs=2  area=0.18%
+  26.30s  accent blobs=2  area=0.18%
+  26.40s  accent blobs=2  area=0.18%
+  26.50s  accent blobs=2  area=0.18%
+  26.60s  accent blobs=2  area=0.18%
+  26.70s  accent blobs=2  area=0.18%
+  26.90s  accent blobs=2  area=0.18%
+  27.00s  accent blobs=2  area=0.18%
+  27.70s  accent blobs=2  area=0.02%
+460 frames checked, 23 flagged
+exit 1

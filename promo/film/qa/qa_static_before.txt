@@ -1,0 +1,9 @@
+# BEFORE the static-hold pass (first full render of this build)
+## EN
+static  19.60– 20.93 s  (1.37 s, max 0 px changed)   dive: hold on the whole request wall
+static  24.60– 25.93 s  (1.37 s, max 33 px changed)  Alice: client window idle before she types
+static  41.50– 42.50 s  (1.03 s, max 7 px changed)   grid: 2×2 hold before the final pull
+## ZH
+static  19.60– 20.93 s  (1.37 s, max 0 px changed)
+static  24.73– 26.20 s  (1.50 s, max 30 px changed)
+static  41.47– 42.50 s  (1.07 s, max 7 px changed)

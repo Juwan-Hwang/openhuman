@@ -1,0 +1,91 @@
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+x-accel-buffering: no
+transfer-encoding: chunked
+date: Fri, 11 Dec 2026 17:01:19 GMT
+
+18A
+event: response.created
+data: {"response":{"created_at":1797008479,"id":"resp_01a2660d55277d939b82cdabbfe5ecee","model":"openhuman-human","object":"response","output":[],"status":"in_progress","usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":0}},"sequence_number":1,"type":"response.created"}
+
+
+192
+event: response.in_progress
+data: {"response":{"created_at":1797008479,"id":"resp_01a2660d55277d939b82cdabbfe5ecee","model":"openhuman-human","object":"response","output":[],"status":"in_progress","usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":0}},"sequence_number":2,"type":"response.in_progress"}
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+F1
+event: response.output_item.added
+data: {"item":{"content":[],"id":"msg_01a2660d80e97c609d67a862fc8ca471","role":"assistant","status":"in_progress","type":"message"},"output_index":0,"sequence_number":3,"type":"response.output_item.added"}
+
+
+F2
+event: response.content_part.added
+data: {"content_index":0,"item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"part":{"annotations":[],"text":"","type":"output_text"},"sequence_number":4,"type":"response.content_part.added"}
+
+
+C6
+event: response.output_text.delta
+data: {"content_index":0,"delta":"Saw ","item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"sequence_number":5,"type":"response.output_text.delta"}
+
+
+C6
+event: response.output_text.delta
+data: {"content_index":0,"delta":"it: ","item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"sequence_number":6,"type":"response.output_text.delta"}
+
+
+CB
+event: response.output_text.delta
+data: {"content_index":0,"delta":"Staging: ","item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"sequence_number":7,"type":"response.output_text.delta"}
+
+
+C6
+event: response.output_text.delta
+data: {"content_index":0,"delta":"web ","item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"sequence_number":8,"type":"response.output_text.delta"}
+
+
+CA
+event: response.output_text.delta
+data: {"content_index":0,"delta":"4f2a1c. ","item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"sequence_number":9,"type":"response.output_text.delta"}
+
+
+CC
+event: response.output_text.delta
+data: {"content_index":0,"delta":"Approved.","item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"sequence_number":10,"type":"response.output_text.delta"}
+
+
+E6
+event: response.output_text.done
+data: {"content_index":0,"item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"sequence_number":11,"text":"Saw it: Staging: web 4f2a1c. Approved.","type":"response.output_text.done"}
+
+
+117
+event: response.content_part.done
+data: {"content_index":0,"item_id":"msg_01a2660d80e97c609d67a862fc8ca471","output_index":0,"part":{"annotations":[],"text":"Saw it: Staging: web 4f2a1c. Approved.","type":"output_text"},"sequence_number":12,"type":"response.content_part.done"}
+
+
+145
+event: response.output_item.done
+data: {"item":{"content":[{"annotations":[],"text":"Saw it: Staging: web 4f2a1c. Approved.","type":"output_text"}],"id":"msg_01a2660d80e97c609d67a862fc8ca471","role":"assistant","status":"completed","type":"message"},"output_index":0,"sequence_number":13,"type":"response.output_item.done"}
+
+
+260
+event: response.completed
+data: {"response":{"created_at":1797008479,"id":"resp_01a2660d55277d939b82cdabbfe5ecee","model":"openhuman-human","object":"response","output":[{"content":[{"annotations":[],"text":"Saw it: Staging: web 4f2a1c. Approved.","type":"output_text"}],"id":"msg_01a2660d80e97c609d67a862fc8ca471","role":"assistant","status":"completed","type":"message"}],"status":"completed","usage":{"input_tokens":11231,"input_tokens_details":{"cached_tokens":0},"output_tokens":17,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":11248}},"sequence_number":14,"type":"response.completed"}
+
+
+0
+

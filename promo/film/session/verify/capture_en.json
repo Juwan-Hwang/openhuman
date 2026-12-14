@@ -1,0 +1,18 @@
+{
+ "lang": "en",
+ "message_received": 3,
+ "aux_answered_locally": [
+  "Text(\"{\\\"title\\\":\\\"Alice, got 10 minutes to\\\"}\")",
+  "Text(\"{\\\"title\\\":\\\"Alice, is staging still waiting\\\"}\")"
+ ],
+ "aux_all_json": true,
+ "mkv_s": 103.7,
+ "rec_span_s": 103.89,
+ "sse_done": true,
+ "replies_whole": {
+  "alice": true,
+  "alice_mia": true,
+  "alice_sam": true
+ },
+ "ok": true
+}

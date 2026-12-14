@@ -1,0 +1,54 @@
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+x-accel-buffering: no
+transfer-encoding: chunked
+date: Fri, 11 Dec 2026 17:00:54 GMT
+
+18A
+event: response.created
+data: {"response":{"created_at":1797008454,"id":"resp_01a2660cf1897ca39f0113f6202def5d","model":"openhuman-human","object":"response","output":[],"status":"in_progress","usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":0}},"sequence_number":1,"type":"response.created"}
+
+
+192
+event: response.in_progress
+data: {"response":{"created_at":1797008454,"id":"resp_01a2660cf1897ca39f0113f6202def5d","model":"openhuman-human","object":"response","output":[],"status":"in_progress","usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":0}},"sequence_number":2,"type":"response.in_progress"}
+
+
+F1
+event: response.output_item.added
+data: {"item":{"content":[],"id":"msg_01a2660cf1897ca39f011404f41d4f91","role":"assistant","status":"in_progress","type":"message"},"output_index":0,"sequence_number":3,"type":"response.output_item.added"}
+
+
+F2
+event: response.content_part.added
+data: {"content_index":0,"item_id":"msg_01a2660cf1897ca39f011404f41d4f91","output_index":0,"part":{"annotations":[],"text":"","type":"output_text"},"sequence_number":4,"type":"response.content_part.added"}
+
+
+F1
+event: response.output_text.delta
+data: {"content_index":0,"delta":"{\"title\":\"Alice, is staging still waiting\"}","item_id":"msg_01a2660cf1897ca39f011404f41d4f91","output_index":0,"sequence_number":5,"type":"response.output_text.delta"}
+
+
+EE
+event: response.output_text.done
+data: {"content_index":0,"item_id":"msg_01a2660cf1897ca39f011404f41d4f91","output_index":0,"sequence_number":6,"text":"{\"title\":\"Alice, is staging still waiting\"}","type":"response.output_text.done"}
+
+
+11F
+event: response.content_part.done
+data: {"content_index":0,"item_id":"msg_01a2660cf1897ca39f011404f41d4f91","output_index":0,"part":{"annotations":[],"text":"{\"title\":\"Alice, is staging still waiting\"}","type":"output_text"},"sequence_number":7,"type":"response.content_part.done"}
+
+
+14D
+event: response.output_item.done
+data: {"item":{"content":[{"annotations":[],"text":"{\"title\":\"Alice, is staging still waiting\"}","type":"output_text"}],"id":"msg_01a2660cf1897ca39f011404f41d4f91","role":"assistant","status":"completed","type":"message"},"output_index":0,"sequence_number":8,"type":"response.output_item.done"}
+
+
+25F
+event: response.completed
+data: {"response":{"created_at":1797008454,"id":"resp_01a2660cf1897ca39f0113f6202def5d","model":"openhuman-human","object":"response","output":[{"content":[{"annotations":[],"text":"{\"title\":\"Alice, is staging still waiting\"}","type":"output_text"}],"id":"msg_01a2660cf1897ca39f011404f41d4f91","role":"assistant","status":"completed","type":"message"}],"status":"completed","usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":0}},"sequence_number":9,"type":"response.completed"}
+
+
+0
+

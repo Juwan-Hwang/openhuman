@@ -1,0 +1,36 @@
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+transfer-encoding: chunked
+date: Thu, 10 Dec 2026 18:59:42 GMT
+
+D4
+data: {"id":"chatcmpl-01a261535c8e7c42819adb38b488e98d","object":"chat.completion.chunk","created":1796929182,"model":"openhuman-human","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+EC
+data: {"id":"chatcmpl-01a261535c8e7c42819adb38b488e98d","object":"chat.completion.chunk","created":1796929192,"model":"openhuman-human","choices":[{"index":0,"delta":{"content":"好呀，十二点半老地方"},"finish_reason":null}]}
+
+
+C4
+data: {"id":"chatcmpl-01a261535c8e7c42819adb38b488e98d","object":"chat.completion.chunk","created":1796929192,"model":"openhuman-human","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+
+E
+data: [DONE]
+
+
+0
+

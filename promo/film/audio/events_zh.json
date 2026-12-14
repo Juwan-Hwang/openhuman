@@ -1,0 +1,728 @@
+{
+ "meta": {
+  "dur": 46,
+  "fps": 30,
+  "bpm": 120
+ },
+ "events": [
+  {
+   "t": 2,
+   "kind": "hit"
+  },
+  {
+   "t": 6,
+   "kind": "carry"
+  },
+  {
+   "t": 6.5,
+   "kind": "chunk"
+  },
+  {
+   "t": 6.67,
+   "kind": "chunk"
+  },
+  {
+   "t": 6.84,
+   "kind": "chunk"
+  },
+  {
+   "t": 7.01,
+   "kind": "chunk"
+  },
+  {
+   "t": 7.48,
+   "kind": "chunk"
+  },
+  {
+   "t": 7.68,
+   "kind": "chunk"
+  },
+  {
+   "t": 7.88,
+   "kind": "chunk"
+  },
+  {
+   "t": 10,
+   "kind": "carry"
+  },
+  {
+   "t": 10.4667,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 10.5667,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 10.6,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 10.6667,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 10.76,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 10.7667,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 10.8667,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 10.92,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 10.9333,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.0333,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.08,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 11.1333,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.2,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.24,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 11.3,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.3667,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.4,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 11.4667,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.5333,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.6667,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.7333,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.8333,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 11.9333,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 12,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 12.3833,
+   "kind": "enter"
+  },
+  {
+   "t": 13,
+   "kind": "hit"
+  },
+  {
+   "t": 13.7,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 13.86,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 14.02,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 14.18,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 15,
+   "kind": "carry"
+  },
+  {
+   "t": 15,
+   "kind": "swell"
+  },
+  {
+   "t": 15.4,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 15.56,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 15.72,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 15.88,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 17,
+   "kind": "carry"
+  },
+  {
+   "t": 18.2,
+   "kind": "key"
+  },
+  {
+   "t": 18.25,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 18.4,
+   "kind": "key"
+  },
+  {
+   "t": 18.41,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 18.57,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 18.6,
+   "kind": "key"
+  },
+  {
+   "t": 18.73,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 18.8,
+   "kind": "key"
+  },
+  {
+   "t": 19.45,
+   "kind": "click"
+  },
+  {
+   "t": 20,
+   "kind": "carry"
+  },
+  {
+   "t": 20.4,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 20.56,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 20.72,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 20.88,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 21.04,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 21.199,
+   "kind": "enter"
+  },
+  {
+   "t": 24,
+   "kind": "carry"
+  },
+  {
+   "t": 24.35,
+   "kind": "feat"
+  },
+  {
+   "t": 24.4,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 24.56,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 24.72,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 25.2,
+   "kind": "key"
+  },
+  {
+   "t": 25.2941,
+   "kind": "key"
+  },
+  {
+   "t": 25.3882,
+   "kind": "key"
+  },
+  {
+   "t": 25.4824,
+   "kind": "key"
+  },
+  {
+   "t": 25.5765,
+   "kind": "key"
+  },
+  {
+   "t": 25.6706,
+   "kind": "key"
+  },
+  {
+   "t": 25.7647,
+   "kind": "key"
+  },
+  {
+   "t": 25.8588,
+   "kind": "key"
+  },
+  {
+   "t": 25.9529,
+   "kind": "key"
+  },
+  {
+   "t": 26.0471,
+   "kind": "key"
+  },
+  {
+   "t": 26.1412,
+   "kind": "key"
+  },
+  {
+   "t": 26.2353,
+   "kind": "key"
+  },
+  {
+   "t": 26.3294,
+   "kind": "key"
+  },
+  {
+   "t": 26.4235,
+   "kind": "key"
+  },
+  {
+   "t": 26.5176,
+   "kind": "key"
+  },
+  {
+   "t": 26.6118,
+   "kind": "key"
+  },
+  {
+   "t": 26.7059,
+   "kind": "key"
+  },
+  {
+   "t": 27.05,
+   "kind": "send"
+  },
+  {
+   "t": 28,
+   "kind": "carry"
+  },
+  {
+   "t": 28.6,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 28.76,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 28.92,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 29.08,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 29.24,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 30,
+   "kind": "carry"
+  },
+  {
+   "t": 30.3,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 30.3333,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 30.4,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 30.46,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 30.62,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 30.78,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 30.94,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 31.2,
+   "kind": "enter"
+  },
+  {
+   "t": 33.9,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 33.92,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 33.94,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 33.96,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 33.98,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.02,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.04,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.06,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.08,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.1,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.12,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.14,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.16,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.18,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.2,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.22,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.24,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.26,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.28,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.3,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.32,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.34,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.36,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.38,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.4,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.42,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.44,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.46,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.48,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.5,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.52,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.54,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.56,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.58,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.6,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.62,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.64,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.66,
+   "kind": "key",
+   "soft": 1
+  },
+  {
+   "t": 34.7867,
+   "kind": "enter"
+  },
+  {
+   "t": 35,
+   "kind": "hit"
+  },
+  {
+   "t": 35.9,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 36.06,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 36.22,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 36.38,
+   "kind": "chunk",
+   "soft": 1
+  },
+  {
+   "t": 38,
+   "kind": "carry"
+  },
+  {
+   "t": 38.2,
+   "kind": "chunk"
+  },
+  {
+   "t": 38.38,
+   "kind": "chunk"
+  },
+  {
+   "t": 38.56,
+   "kind": "chunk"
+  },
+  {
+   "t": 39.45,
+   "kind": "swell"
+  },
+  {
+   "t": 40,
+   "kind": "carry"
+  },
+  {
+   "t": 43.5,
+   "kind": "type"
+  },
+  {
+   "t": 44.5,
+   "kind": "home"
+  },
+  {
+   "t": 45.1,
+   "kind": "done"
+  }
+ ]
+}

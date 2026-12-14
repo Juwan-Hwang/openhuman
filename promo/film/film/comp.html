@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>OpenHuman — launch film</title>
+<!--
+  OpenHuman launch film. One deterministic, seekable timeline (pure function of t). ?lang=en|zh  ?t=12.5  ?hud
+  Contract: __ready, __meta, __seek(t), __motion(t0,t1), __events(), __handoff(), __copy (see launch-film skill §5).
+
+  The idea: the film is itself one API exchange. It opens on the request line, every caption arrives as a server-sent
+  `data:` chunk that is unwrapped into words (what OpenHuman does to a tool's request), and it closes on the real
+  `data: [DONE]` that curl printed when Alice answered Sam.
+  Carry: the Apricot head-dot of the mark ("the human only"). It blinks in 3D, becomes the caret of every typed line,
+  the cursor in Claude Code, falls into the real 56,913-byte request, rides Leo's sentence into Alice's client,
+  rides her answer back, hops tool to tool, swells into the 3D reprise and comes home as the head of the mark.
+  Everything inside the windows is real: data/<lang>/ comes from session/<lang>/ (scripts/prep_data.py).
+-->
+<style>
+@font-face{font-family:"PingFang SF";src:url("fonts/PingFangSF.ttf") format("truetype");font-weight:100 900;font-display:block}
+@font-face{font-family:"JBM";src:url("fonts/JetBrainsMono-Regular.ttf") format("truetype");font-weight:400;font-display:block}
+@font-face{font-family:"JBM";src:url("fonts/JetBrainsMono-Bold.ttf") format("truetype");font-weight:700;font-display:block}
+:root{--ink:#16171C;--paper:#F7F2EA;--apricot:#FF8A5C;--g1:#9A968E;--g2:#66635D;--g3:#3A3B41;--pane:#1D1E24;--bar:#24252C;
+  --sans:"PingFang SF",system-ui,sans-serif;--mono:"JBM","DejaVu Sans Mono","PingFang SF",monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1920px;height:1080px;overflow:hidden;background:var(--ink)}
+body{font-family:var(--sans);-webkit-font-smoothing:antialiased;color:var(--paper)}
+#stage{position:absolute;inset:0;overflow:hidden;background:var(--ink)}
+#world{position:absolute;left:0;top:0;width:10px;height:10px;transform-origin:0 0}
+.w{position:absolute;left:0;top:0;transform-origin:0 0}
+.win{border-radius:20px;background:var(--pane);overflow:hidden;
+  box-shadow:0 0 0 1px rgba(255,255,255,.07),0 40px 120px rgba(0,0,0,.55),0 12px 30px rgba(0,0,0,.35)}
+.win .bar{height:48px;display:flex;align-items:center;padding:0 20px;gap:9px;background:var(--bar);border-bottom:1px solid rgba(255,255,255,.05)}
+.win .bar i{width:12px;height:12px;border-radius:50%;display:block;background:#3B3C43}
+.win .bar .tt{position:absolute;left:0;right:0;text-align:center;font:500 16px var(--mono);color:#8A877F;letter-spacing:.3px}
+.term{position:absolute;left:0;top:48px;right:0;bottom:0;padding:22px 30px;overflow:hidden}
+.term pre,.wall pre{font:22px/30px var(--mono);white-space:pre;color:#C9C4BA}
+.foot{border-radius:14px;overflow:hidden;background:#F4F1EB;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 50px 130px rgba(0,0,0,.55),0 16px 36px rgba(0,0,0,.3)}
+.foot img{display:block;width:100%;height:100%}
+.wall{position:absolute;left:0;top:0}
+.wall pre{color:#5C5C63}
+.wall .s{color:var(--paper)}
+.lbl{font:500 20px var(--mono);letter-spacing:2px;color:var(--g1);position:absolute;white-space:nowrap}
+#dot{position:absolute;left:0;top:0;border-radius:50%;background:var(--apricot);transform-origin:0 0}
+#cap{position:absolute;left:120px;top:0;white-space:nowrap}
+#cap .a{display:block;font-size:46px;font-weight:600;letter-spacing:-.3px;line-height:1.25}
+#cap .b{display:block;font-size:26px;font-weight:500;letter-spacing:.2px;line-height:1.7;color:var(--g1)}
+#cap .wd{display:inline-block;white-space:pre}
+.sse{position:absolute;font:400 19px var(--mono);color:var(--g2);white-space:pre;letter-spacing:.2px}
+.sse b{font-weight:400;color:var(--paper)}
+.big{position:absolute;white-space:nowrap;font-size:96px;font-weight:600;letter-spacing:-1.5px;line-height:1.18}
+.big .wd{display:inline-block;white-space:pre}
+.mid{position:absolute;white-space:nowrap;font-size:40px;font-weight:500;color:var(--g1);letter-spacing:-.2px}
+#count{position:absolute;left:120px;top:96px;font:500 26px var(--mono);color:var(--g1);letter-spacing:1px;white-space:nowrap}
+#count b{color:var(--paper);font-weight:700}
+#req{position:absolute;left:120px;top:96px;font:400 24px var(--mono);color:var(--g2);white-space:nowrap}
+#lockwrap svg{position:absolute;left:0;top:0;transform-origin:0 0}
+#tag{position:absolute;left:0;top:660px;width:1920px;text-align:center;font-size:36px;font-weight:500;letter-spacing:2px;color:#D9D3C7}
+#url{position:absolute;left:0;top:728px;width:1920px;text-align:center;font:400 22px var(--mono);letter-spacing:1.5px;color:var(--g2)}
+#done{position:absolute;left:0;top:930px;width:1920px;text-align:center;font:400 22px var(--mono);color:var(--g1);white-space:pre}
+#img3d{position:absolute;left:0;top:0;width:1920px;height:1080px}
+#fade{position:absolute;inset:0;background:#000;opacity:0}
+#hud{position:absolute;right:12px;bottom:8px;font:14px var(--mono);color:#f0f;display:none}
+html[lang=zh-Hans] .big{letter-spacing:1px;line-height:1.32}
+html[lang=zh-Hans] #cap .a{letter-spacing:1px}
+html[lang=zh-Hans] #cap .b,html[lang=zh-Hans] .mid{letter-spacing:1.5px}
+html[lang=zh-Hans] #tag{letter-spacing:6px}
+.term pre,.wall pre,.sse,.lbl,#url,#count,#req,#done{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+</style>
+<script src="mspring.js"></script>
+</head><body>
+<div id="stage">
+  <div id="world">
+    <div id="wall" class="w wall"><pre id="wallpre"></pre></div>
+    <div id="cc" class="w win"><div class="bar"><i></i><i></i><i></i><div class="tt" id="ccT"></div></div><div class="term"><pre id="ccpre"></pre></div></div>
+    <div id="cx" class="w win"><div class="bar"><i></i><i></i><i></i><div class="tt" id="cxT"></div></div><div class="term"><pre id="cxpre"></pre></div></div>
+    <div id="sh" class="w win"><div class="bar"><i></i><i></i><i></i><div class="tt" id="shT"></div></div><div class="term"><pre id="shpre"></pre></div></div>
+    <div id="cl" class="w foot"><img id="climg" alt=""></div>
+    <div id="web" class="w foot"><img id="webimg" alt=""></div>
+    <div id="lb1" class="lbl"></div><div id="lb2" class="lbl"></div><div id="lb3" class="lbl"></div><div id="lb4" class="lbl"></div>
+  </div>
+  <div id="fx"></div>
+  <div id="count"></div>
+  <div id="req"></div>
+  <div id="cap"></div>
+  <div id="lockwrap" class="w"></div>
+  <div id="tag"></div>
+  <div id="url"></div>
+  <div id="done"></div>
+  <img id="img3d" alt="">
+  <div id="dot"></div>
+  <div id="fade"></div>
+  <div id="hud"></div>
+</div>
+<script>
+// ───────── helpers ─────────
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const E = {
+  linear: (u) => u, appleOut: MO.appleOut, appleInOut: MO.appleInOut, whip: MO.whip, easeIn: MO.easeIn, easeOut: MO.easeOut,
+  expoIn: (u) => (u <= 0 ? 0 : u >= 1 ? 1 : (Math.pow(2, 10 * u) - 1) / 1023),
+  expoOut: (u) => (u >= 1 ? 1 : 1 - Math.pow(2, -10 * u)),
+  expoInOut: (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u < 0.5 ? Math.pow(2, 20 * u - 10) / 2 : (2 - Math.pow(2, -20 * u + 10)) / 2),
+};
+const SPR = {}; const sp = (vd, b) => SPR[vd + ':' + b] || (SPR[vd + ':' + b] = MO.spring(vd, b));
+const $ = (id) => document.getElementById(id);
+function op(el, v) { el.style.opacity = (+v).toFixed(4); el.style.visibility = v <= 0.001 ? 'hidden' : 'visible'; }
+const pending = [];
+function setSrc(img, src) { if (img.dataset.src === src) return; img.dataset.src = src; img.src = src; pending.push(img.decode().catch(() => {})); }
+const pad4 = (n) => String(n).padStart(4, '0');
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const px = (v) => v.toFixed(2);
+const fmt = (n) => Math.round(n).toLocaleString('en-US');
+const pw = (pts, x) => {            // piecewise-linear map through [[x, y], …]
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 0; i < pts.length - 1; i++) if (x < pts[i + 1][0]) return lerp(pts[i][1], pts[i + 1][1], (x - pts[i][0]) / (pts[i + 1][0] - pts[i][0]));
+  return pts[pts.length - 1][1];
+};
+
+// ───────── language: one per cut. Terminal text, requests and the client's own UI are DATA, never translated ─────────
+const Q = new URLSearchParams(location.search);
+const LANG = Q.get('lang') === 'zh' ? 'zh' : 'en';
+const ZH = LANG === 'zh';
+document.documentElement.lang = ZH ? 'zh-Hans' : 'en';
+const COPY = {
+  en: {
+    th1: ['In ', 'the ', 'tool ', 'you ', 'already ', 'have ', 'open,'], th2: ['reach ', 'a ', 'real ', 'person.'],
+    capCC: [['Leo ', 'writes ', 'from ', 'Claude ', 'Code.'], 'No new app. The tool he already has open.'],
+    capWall: [['His ', 'tool ', 'sends ', 'all ', 'of ', 'this.'], 'System prompt, tool schemas, reminders: the real request.'],
+    capPeel: [['Alice ', 'reads ', 'only ', 'his ', 'words.'], 'OpenHuman peels the wrapper off.'],
+    capAlice: [['Alice ', 'opens ', "Leo's ", 'tools.'], 'His own tools, listed in her OpenHuman desktop client.'],
+    capTool: [['Alice ', 'runs ', 'Bash ', 'in ', "Leo's ", 'terminal.'], 'He approves. The real command runs on his machine.'],
+    capResult: [['A ', 'real ', 'person ', 'answers.'], 'She reads the output, then writes back herself.'],
+    capBack: [['Her ', 'answer ', 'lands ', 'in ', 'his ', 'terminal.'], 'The same window he asked from.'],
+    capTools: [['Any ', 'tool ', 'that ', 'speaks ', 'the ', 'API.'], 'Claude Code, Codex, plain curl.'],
+    capWeb: [['Each ', 'caller, ', 'its ', 'own ', 'conversation.'], 'Here in her web client.'],
+    fin: ['No ', 'AI ', 'in ', 'the ', 'middle.'], fin2: 'A person asks. A person answers.',
+    bytes: 'bytes', tag: 'Human-as-an-API', url: 'github.com/Juwan-Hwang/openhuman',
+    lbCC: 'Leo · Claude Code', lbCX: 'Mia · Codex', lbSH: 'Sam · curl', lbWeb: 'Alice · web',
+  },
+  zh: {
+    th1: ['在你', '已经', '打开的', '工具里，'], th2: ['直达', '一个', '真人'],
+    capCC: [['Leo ', '在 ', 'Claude Code ', '里', '写下', '一句话'], '不用换应用，就在他已经打开的工具里'],
+    capWall: [['他的', '工具', '发出的', '是这些'], '系统提示、工具定义、提醒，这是真实的请求'],
+    capPeel: [['Alice ', '只读到', '他写的', '那句话'], 'OpenHuman 把外面这层剥掉'],
+    capAlice: [['Alice ', '打开 ', 'Leo ', '的工具'], '他自己的工具，列在她的 OpenHuman 桌面客户端里'],
+    capTool: [['Alice ', '直接调用 ', 'Leo ', '终端里的', '工具'], '他点头同意，命令就在他自己的机器上真实运行'],
+    capResult: [['回答的', '是一个', '真人'], '她看过结果，再亲手写回去'],
+    capBack: [['她的', '回答', '回到', '他的', '终端里'], '还是他提问的那个窗口'],
+    capTools: [['任何', '会说', '这套 ', 'API ', '的工具'], 'Claude Code、Codex，或者一行 curl'],
+    capWeb: [['每个', '来找她的人，', '各自', '一段对话'], '这是她的网页端'],
+    fin: ['中间', '没有 ', 'AI'], fin2: '一个人问，一个人答',
+    bytes: '字节', tag: 'Human-as-an-API', url: 'github.com/Juwan-Hwang/openhuman',
+    lbCC: 'Leo · 在 Claude Code 里', lbCX: 'Mia · 在 Codex 里', lbSH: 'Sam · 一行 curl', lbWeb: 'Alice · 网页端',
+  },
+}[LANG];
+window.__copy = COPY;
+
+// ───────── timeline: 120 BPM, bar 2 s. Section starts sit on bar lines (or half bars), where the hits are ─────────
+const BPM = 120, BEAT = 60 / BPM, BAR = 4 * BEAT;
+const T = { open: 0, thesis: 6, cc: 10, dive: 13, peel: 15, alice: 17, tool: 20, result: 24, back: 28, tools: 30, grid: 35, fin: 38, end: 40 };
+const END3D = 3.3, HAND = T.end + END3D;     // the 3D end shot lands the mark at HAND; the vector lockup takes over there
+T.dur = 46;   // 23 bars
+const OPEN_N = 180, END_N = Math.round(END3D * 30);
+let HAS3D = { open: false, end: false };
+
+// ───────── THE CARRY: the Apricot head-dot (a circle). One element; exactly one section sets it per frame ─────────
+const DOT = { x: 0, y: 0, d: 0, o: 0 };         // centre x, y and diameter in screen px
+function dotSet(x, y, d, o = 1) { Object.assign(DOT, { x, y, d, o }); }
+function drawDot() {
+  const c = $('dot'); c.style.width = c.style.height = px(DOT.d) + 'px';
+  c.style.transform = `translate(${px(DOT.x - DOT.d / 2)}px,${px(DOT.y - DOT.d / 2)}px)`; op(c, DOT.o);
+}
+const blink = (t, t0) => (t < t0 ? 1 : ((t - t0) % 1.0) < 0.5 ? 1 : 0);
+const FIELD = 2500;                              // a dot this big fills the frame (the camera is inside the 3D head)
+function dotZoom(cx0, cy0, d0, cx1, cy1, d1, u) {  // log-size morph; the centre follows the size so it closes ONTO the target
+  const d = Math.exp(lerp(Math.log(d0), Math.log(d1), u)), k = (d - d1) / Math.max(1e-6, d0 - d1);
+  dotSet(lerp(cx1, cx0, k), lerp(cy1, cy0, k), d, 1);
+}
+const dotGlide = (a, b, u) => dotSet(lerp(a.x, b.x, u), lerp(a.y, b.y, u), lerp(a.d, b.d, u), 1);
+const arc = (a, b, u, lift = 0.18) => { const x = lerp(a.x, b.x, u), y = lerp(a.y, b.y, u) - Math.sin(Math.PI * u) * Math.hypot(b.x - a.x, b.y - a.y) * lift; return { x, y, d: lerp(a.d, b.d, u) }; };
+
+// ───────── SSE-chunk type: every caption arrives as `data:` chunks, unwrapped into words ─────────
+// chunk JSON in the server's chat-completion chunk shape (trimmed to the delta): data: {"choices":[{"delta":{"content":"…"}}]}
+const chunkLine = (w) => `data: {"choices":[{"delta":{"content":"<b>${esc(JSON.stringify(w).slice(1, -1))}</b>"}}]}`;
+const SSEB = {};
+function sseBlock(id, words, cls, x, y, t0, step, opts = {}) {
+  const el = document.createElement('div'); el.className = cls; el.id = id; el.style.left = x + 'px'; el.style.top = y + 'px';
+  if (opts.center) { el.style.left = '0'; el.style.width = '1920px'; el.style.textAlign = 'center'; }
+  el.innerHTML = words.map((w) => `<span class="wd">${esc(w)}</span>`).join('');
+  $('fx').appendChild(el);
+  const log = document.createElement('div'); log.className = 'sse'; $('fx').appendChild(log);
+  return (SSEB[id] = { el, log, words, t0, step, spans: [...el.children], n: -1, opts, x, y });
+}
+// returns caret geometry after the last arrived word: {x, y (x-height centre), fs, done}
+function sseShow(id, t, showLog = true) {
+  const B = SSEB[id], n = clamp(Math.floor((t - B.t0) / B.step) + 1, 0, B.words.length);
+  if (n !== B.n) { B.spans.forEach((s, k) => { s.style.opacity = k < n ? 1 : 0; }); B.n = n; }
+  B.spans.forEach((s, k) => {      // each word rises 0.18 em into place on a short spring as its chunk arrives
+    const u = t - (B.t0 + k * B.step); s.style.transform = u <= 0 || u > 0.6 ? 'none' : `translateY(${((1 - sp(0.32, 0)(u)) * 0.18).toFixed(4)}em)`;
+  });
+  const fs = parseFloat(getComputedStyle(B.el).fontSize);
+  // the chunk log: the latest chunk, above the line; it clears a beat after the last word
+  const lt = B.t0 + (B.words.length - 1) * B.step;
+  if (showLog && n > 0 && t < lt + 0.55) {
+    B.log.innerHTML = chunkLine(B.words[n - 1]);
+    // the chunk sits in its own band ABOVE the block's first line (logAbove: the block that opens the headline), never
+    // in the gap between two headline lines, where it ran into the glyphs (ZH thesis, line 2)
+    const r = B.el.getBoundingClientRect(), top = (B.opts.logAbove ? SSEB[B.opts.logAbove].el : B.el).getBoundingClientRect().top;
+    B.log.style.left = (B.opts.center ? (960 - B.log.offsetWidth / 2) : r.left) + 'px';
+    B.log.style.top = (top - (B.opts.logGap || 44)) + 'px';
+    op(B.log, 1 - seg(t, lt + 0.35, lt + 0.55));
+  } else op(B.log, 0);
+  const last = B.spans[Math.max(0, n - 1)].getBoundingClientRect(), base = B.el.getBoundingClientRect();
+  const x = n > 0 ? last.right + fs * 0.16 : base.left + (B.opts.center ? (base.width - B.el.scrollWidth) / 2 : 0);
+  return { x, y: base.top + fs * (ZH ? 0.72 : 0.68), fs, done: n >= B.words.length, lt };
+}
+const caretFor = (g) => ({ x: g.x + g.fs * 0.15, y: g.y, d: g.fs * 0.3 });
+function caretOn(g, t, o = 1) { const c = caretFor(g); dotSet(c.x, c.y, c.d, o * (g.done ? blink(t, g.lt + 0.3) : 1)); }
+
+// ───────── captions: bottom-left, headline as SSE chunks + a sub-line in Graphite ─────────
+const CAPS = [];
+function cap(t0, t1, words, sub) { CAPS.push({ t0, t1, words, sub }); }
+let capKey = -1;
+function drawCaps(t) {
+  const el = $('cap'); let idx = -1;
+  for (let i = 0; i < CAPS.length; i++) if (t >= CAPS[i].t0 - 0.01 && t < CAPS[i].t1 + 0.3) idx = i;
+  if (idx !== capKey) {
+    capKey = idx;
+    if (idx >= 0) el.innerHTML = `<span class="a">${CAPS[idx].words.map((w) => `<span class="wd">${esc(w)}</span>`).join('')}</span>` + (CAPS[idx].sub ? `<span class="b">${esc(CAPS[idx].sub)}</span>` : '');
+  }
+  const log = $('caplog');
+  if (idx < 0) { op(el, 0); op(log, 0); return; }
+  const C = CAPS[idx], step = ZH ? 0.16 : 0.125, out = seg(t, C.t1, C.t1 + 0.28);
+  el.style.top = (985 - el.offsetHeight) + 'px';
+  op(el, 1 - E.easeIn(out));
+  const ws = [...el.querySelectorAll('.a .wd')], n = clamp(Math.floor((t - C.t0) / step) + 1, 0, ws.length);
+  ws.forEach((s, k) => {
+    const u = t - (C.t0 + k * step);
+    s.style.opacity = k < n ? 1 : 0;
+    s.style.transform = u <= 0 || u > 0.6 ? (out > 0 ? `translateY(${(-E.expoIn(out) * 12).toFixed(2)}px)` : 'none') : `translateY(${((1 - sp(0.32, 0)(u)) * 10).toFixed(2)}px)`;
+  });
+  const sub = el.querySelector('.b'); if (sub) { const u = seg(t, C.t0 + ws.length * step, C.t0 + ws.length * step + 0.35); sub.style.opacity = E.easeOut(u).toFixed(3); sub.style.transform = `translateY(${((1 - E.appleOut(u)) * 8).toFixed(2)}px)`; }
+  const lt = C.t0 + (ws.length - 1) * step;
+  if (n > 0 && t < lt + 0.5) { log.innerHTML = chunkLine(C.words[n - 1]); log.style.left = '120px'; log.style.top = (985 - el.offsetHeight - 40) + 'px'; op(log, 1 - seg(t, lt + 0.3, lt + 0.5)); }
+  else op(log, 0);
+}
+
+// ───────── terminals rendered from the real tmux snapshots (styled spans) ─────────
+const SUB = { '⎿': '└', '⏵': '▸', '⏸': '‖' };
+// Codex 0.175's footer counts its own startup warning ("⚠ 1 warning · f2 to view": model metadata for a gateway model, a
+// Codex-side catalog matter, see DELIVER_README). Off-message rig noise: cut with "…" like any off-message output.
+function cutWarn(row) {
+  const txt = row.map((s) => s.t).join(''), at = txt.search(/⚠\s*\d+\s+warnings?/);
+  if (at < 0) return row;
+  const out = []; let n = 0;
+  for (const s of row) { if (n + s.t.length <= at) out.push(s); else if (n < at) out.push({ ...s, t: s.t.slice(0, at - n) }); n += s.t.length; }
+  out.push({ t: '…', fg: '#7D7A73' }); return out;
+}
+function rowsHTML(rows, curId) {
+  let curDone = false;
+  return rows.map(cutWarn).map((row) => row.map((s) => {
+    let txt = [...s.t].map((c) => SUB[c] || c).join('');
+    const st = [];
+    if (s.fg && !s.inv) st.push(`color:${s.fg}`);
+    if (s.bg && !s.inv) st.push(`background:${s.bg}`);
+    if (s.b) st.push('font-weight:700'); if (s.d) st.push('opacity:.55'); if (s.i) st.push('font-style:italic');
+    if (s.inv && !curDone && curId) { curDone = true; return `<span id="${curId}" style="${st.join(';')}">${esc(txt)}</span>`; }   // the terminal's own cursor: the dot draws it
+    return `<span style="${st.join(';')}">${esc(txt)}</span>`;
+  }).join('')).join('\n');
+}
+const TERMKEY = {};
+function showSnap(pre, list, capT, curId) {
+  let k = 0; for (let i = 0; i < list.length; i++) if (list[i].t <= capT) k = i;
+  if (TERMKEY[pre] !== k) { TERMKEY[pre] = k; $(pre).innerHTML = rowsHTML(list[k].rows, curId); }
+  return k;
+}
+function cursorAt(curId) {         // the terminal cursor cell in screen space → a dot sized to the cell
+  const el = $(curId); if (!el) return null; const r = el.getBoundingClientRect();
+  return { x: r.left + r.height * 0.3, y: r.top + r.height * 0.55, d: r.height * 0.42 };
+}
+
+// ───────── camera over one world (all windows live in it); keys K(t, focus, screen, zoom, easing) ─────────
+let CAM = [];
+function K(t, f, s, z, e = 'appleInOut') { CAM.push({ t, f, s, z, e }); }
+function hold(t) { const p = CAM[CAM.length - 1]; K(t, p.f, p.s, p.z, 'linear'); }
+// a hold that keeps breathing: a slow constant push (k > 1) or pull (k < 1) so a reading hold never freezes the frame
+function drift(t, k) { const p = CAM[CAM.length - 1]; K(t, p.f, p.s, p.z * k, 'linear'); }
+function camAt(t) {
+  if (!CAM.length || t <= CAM[0].t) return CAM[0];
+  for (let i = 0; i < CAM.length - 1; i++) {
+    const a = CAM[i], b = CAM[i + 1];
+    if (t >= a.t && t < b.t) {
+      let u; if (b.e.startsWith('spring')) { const [, vd, bo] = b.e.split(':'); u = sp(+vd, +bo)(t - a.t); } else u = E[b.e]((t - a.t) / (b.t - a.t));
+      return { f: [lerp(a.f[0], b.f[0], u), lerp(a.f[1], b.f[1], u)], s: [lerp(a.s[0], b.s[0], u), lerp(a.s[1], b.s[1], u)], z: Math.exp(lerp(Math.log(a.z), Math.log(b.z), u)) };
+    }
+  }
+  return CAM[CAM.length - 1];
+}
+const toScreen = (c, p) => [c.s[0] + (p[0] - c.f[0]) * c.z, c.s[1] + (p[1] - c.f[1]) * c.z];
+
+// world layout (px): every window sits at a fixed place; the camera travels between them
+const WL = {
+  cc: [0, 0, 1282, 812], cx: [1800, 0, 1282, 812], sh: [0, 1100, 1282, 812],
+  cl: [-2000, -100, 1584, 1008],                 // Alice's desktop client (footage 1584×1008)
+  web: [1800, 1000, 1584, 1008],                 // her web client (the grid is 2×2: cc cx / sh web)
+};
+// the peeled sentence flies from the wall to the client; WALL is placed so the sentence overlays Claude Code's prompt line
+let WALL = { x: 0, y: 0, cols: 180, rows: 0, cw: 13.2, lh: 30, r0: 0, c0: 0 };
+let D = null;                                    // data/<lang>/*.json
+
+// ───────── OPEN 0–6: the 3D shot (frames/open); the request line sits in the dark like the first bytes of a call ─────────
+function drawOpen(t) {
+  const img = $('img3d');
+  if (t < T.thesis && HAS3D.open) { setSrc(img, `frames/open/${pad4(clamp(Math.round(t * 30), 0, OPEN_N - 1))}.jpg`); op(img, 1); }
+  else if (t >= T.end && t < HAND + 0.25 && HAS3D.end) { setSrc(img, `frames/end/${pad4(clamp(Math.round((t - T.end) * 30), 0, END_N - 1))}.jpg`); op(img, 1 - seg(t, HAND, HAND + 0.25)); }
+  else op(img, 0);
+  if (t < T.thesis && !HAS3D.open) {         // 2D stand-in: blink ×3, then the field swells to fill the frame by 6 s
+    const on = (t >= 0.25 && t < 0.75) || (t >= 1.0 && t < 1.5) || t >= 1.75;
+    dotZoom(960, 540, FIELD, 960, 540, 50, 1 - E.expoIn(seg(t, 4.55, T.thesis))); DOT.o = on ? 1 : 0;
+  }
+  const r = $('req');
+  if (t < T.thesis) {
+    const s = 'POST /v1/chat/completions', n = clamp(Math.floor((t - 0.3) * 30), 0, s.length);
+    r.textContent = s.slice(0, n); op(r, 0.9 * (1 - seg(t, 4.3, 4.7)));
+  } else op(r, 0);
+}
+
+// ───────── THESIS 6–12 ─────────
+function buildThesis() {
+  const st = ZH ? 0.17 : 0.12;
+  sseBlock('th1', COPY.th1, 'big', 200, 360, T.thesis + 0.5, st);
+  sseBlock('th2', COPY.th2, 'big', 200, 360 + (ZH ? 128 : 116), T.thesis + 0.5 + COPY.th1.length * st + 0.3, ZH ? 0.2 : 0.15, { logAbove: 'th1' });
+}
+function drawThesis(t) {
+  const a = SSEB.th1, b = SSEB.th2, S = T.thesis, on = t >= S && t < T.cc;
+  op(a.el, on ? 1 - seg(t, T.cc - 0.5, T.cc - 0.3) : 0); op(b.el, on ? 1 - seg(t, T.cc - 0.5, T.cc - 0.3) : 0);
+  if (!on) { op(a.log, 0); op(b.log, 0); return; }
+  const g1 = sseShow('th1', t), g2 = sseShow('th2', t, t >= b.t0);
+  const y = -40 * E.expoIn(seg(t, T.cc - 0.5, T.cc - 0.3));
+  a.el.style.transform = b.el.style.transform = `translateY(${y.toFixed(1)}px)`;
+  if (t < S + 0.6) {                          // CARRY in: the full Apricot field (we are inside the 3D head) closes to the caret
+    const c = caretFor(g1); dotZoom(960, 540, FIELD, c.x, c.y, c.d, E.expoOut(seg(t, S, S + 0.55)));
+  } else if (t < b.t0) caretOn(g1, t);
+  else if (t < T.cc - 0.5) caretOn(g2, t);
+  else {                                      // CARRY out: the dot drops to Claude Code's prompt caret
+    const c = caretFor(g2), to = ccCursorScreen(T.cc + 0.6);
+    dotGlide(c, to, E.appleInOut(seg(t, T.cc - 0.5, T.cc)));
+  }
+}
+
+// ───────── CC 12–17: Leo types into the real Claude Code ─────────
+let CCMAP = [], CCTOOL = [], CCBACK = [], CXMAP = [], CLMAP = [], WEBMAP = [];
+function ccCursorScreen(t) {           // where Claude Code's cursor will be on screen at time t (camera at t, snapshot at t)
+  showSnap('ccpre', D.cc, pw(CCMAP, t), 'cccur');   // the snapshot of time t, not whatever a probe left in the pane
+  drawWorld(t, true);
+  return cursorAt('cccur') || { x: 960, y: 540, d: 14 };
+}
+function drawWorld(t, probe = false) {
+  const c = camAt(t), W = $('world');
+  W.style.transform = `translate(${px(c.s[0])}px,${px(c.s[1])}px) scale(${c.z.toFixed(5)}) translate(${px(-c.f[0])}px,${px(-c.f[1])}px)`;
+  const pos = (id, r, s = 1) => { $(id).style.width = r[2] + 'px'; $(id).style.height = r[3] + 'px'; $(id).style.transform = `translate(${r[0]}px,${r[1]}px) scale(${s})`; };
+  pos('cc', WL.cc); pos('cx', WL.cx); pos('sh', WL.sh); pos('cl', WL.cl); pos('web', WL.web);
+  // Claude Code: the typing, then (after the dive and Alice) her answer
+  const capT = t < T.alice ? pw(CCMAP, t) : t < T.result ? pw(CCTOOL, t) : pw(CCBACK, t);
+  showSnap('ccpre', D.cc, capT, 'cccur');
+  showSnap('cxpre', D.cx, pw(CXMAP, t), 'cxcur');
+  drawShell(t);
+  const f = Math.round(pw(CLMAP, t)); setSrc($('climg'), `data/${LANG}/footage/client/${pad4(clamp(f, 0, D.nClient - 1))}.webp`);
+  if (D.nWeb && WEBMAP.length) { const wf = Math.round(pw(WEBMAP, t)); setSrc($('webimg'), `data/${LANG}/footage/web/${pad4(clamp(wf, 0, D.nWeb - 1))}.webp`); }
+  return c;
+}
+
+// ───────── the shell pane: Sam's real curl command and its real output (session/<lang>/sam_request.json, sam_sse.txt) ─────────
+let SH_CMD = '', SH_OUT = [];
+const SH_AT = 33.9, SH_RATE = 300;
+function drawShell(t) {
+  const lines = [];
+  const n = clamp(Math.floor((t - SH_AT) * SH_RATE), 0, SH_CMD.length);
+  const wrap = (s, w) => { const a = [...s], r = []; for (let i = 0; i < a.length; i += w) r.push(a.slice(i, i + w).join('')); return r.length ? r : ['']; };
+  const cmdRows = wrap('$ ' + SH_CMD.slice(0, n), 86);
+  cmdRows.forEach((r, i) => lines.push(i === 0 ? `<span style="color:#7D7A73">$</span>${esc(r.slice(1))}` : esc(r)));
+  const typed = n >= SH_CMD.length, tEnd = SH_AT + SH_CMD.length / SH_RATE;
+  if (typed && t > tEnd + 0.35) lines.push(...wrap(SH_OUT[0], 86).map((r) => `<span style="color:#8E8A82">${esc(r)}</span>`));
+  const key = lines.join('\n'); if (TERMKEY.sh !== key) { TERMKEY.sh = key; $('shpre').innerHTML = key + (typed ? '' : '<span id="shcur"> </span>'); }
+}
+
+// ───────── the wall: the REAL request body Claude Code sent for Leo's one sentence (its byte count comes from data/<lang>/wall.json) ─────────
+function buildWall() {
+  const txt = D.wall.text, len = D.wall.sentence.length, at = txt.indexOf(D.wall.sentence);   // JS (UTF-16) offsets: the request holds astral chars, so Python's code-point index is off
+  // a ~16:9 block of the real bytes; pick a column count so the sentence never wraps inside the wall
+  let cols = 480; for (let c = 460; c <= 540; c++) if ((at % c) + len <= c) { cols = c; break; }
+  const rows = []; for (let i = 0; i < txt.length; i += cols) rows.push(txt.slice(i, i + cols));
+  const r0 = Math.floor(at / cols), c0 = at % cols;
+  WALL.cols = cols; WALL.rows = rows.length; WALL.r0 = r0; WALL.c0 = c0;
+  $('wallpre').innerHTML = rows.map((r, i) => i !== r0 ? `<span class="r">${esc(r)}</span>` :
+    `<span class="r">${esc(r.slice(0, c0))}<span class="s" id="wsent">${esc(r.slice(c0, c0 + len))}</span>${esc(r.slice(c0 + len))}</span>`).join('\n');
+  WALL.rowEls = [...$('wallpre').querySelectorAll('.r')];
+}
+function placeWall() {                 // align the sentence in the wall with the sentence on Claude Code's prompt line (world px)
+  const ccRect = $('cc').getBoundingClientRect(), c = camAt(T.cc + 4.9);
+  // world position of the prompt text: measured from the snapshot at enter time
+  showSnap('ccpre', D.cc, pw(CCMAP, T.dive - 0.4), 'cccur');
+  drawWorld(T.dive - 0.4, true);
+  const promptRow = [...$('ccpre').innerText.split('\n')].findIndex((r) => r.includes(D.wall.sentence.slice(0, 6)));
+  const pre = $('ccpre').getBoundingClientRect(), cam = camAt(T.dive - 0.4);
+  const cw = WALL.cw, lh = 30;
+  // the prompt text starts 2 cells in ("❯ ")
+  const wx = (pre.left - cam.s[0]) / cam.z + cam.f[0] + 2 * cw, wy = (pre.top - cam.s[1]) / cam.z + cam.f[1] + promptRow * lh;
+  WALL.x = wx - WALL.c0 * cw; WALL.y = wy - WALL.r0 * lh;
+  $('wall').style.transform = `translate(${px(WALL.x)}px,${px(WALL.y)}px)`;
+  WALL.sx = wx; WALL.sy = wy;
+}
+function drawWall(t) {
+  const on = t >= T.dive - 0.35 && t < T.alice + 0.1;
+  op($('wall'), on ? 1 : 0); if (!on) { op($('count'), 0); return; }
+  // (v3) the request never reaches the caption band: its bytes (and the rows that fall away in the peel) fade out over
+  // screen y 780–820, a soft edge in the wall's own (world) space mapped through the camera
+  { const c = camAt(t), H = WALL.rows * WALL.lh, y1 = (820 - c.s[1]) / c.z + c.f[1] - WALL.y, y0 = y1 - 40 / c.z, o = 20000;
+    const m = `linear-gradient(to bottom, #000 ${(y0 + o).toFixed(1)}px, transparent ${(y1 + o).toFixed(1)}px)`, w = $('wall').style;
+    w.maskImage = w.webkitMaskImage = m; w.maskRepeat = w.webkitMaskRepeat = 'no-repeat';
+    w.maskSize = w.webkitMaskSize = `100% ${(H + 2 * o).toFixed(0)}px`; w.maskPosition = w.webkitMaskPosition = `0 ${-o}px`; }
+  // the peel: every row but the sentence's falls away, staggered from the sentence outward
+  const P = T.peel;
+  WALL.rowEls.forEach((el, i) => {
+    const dist = Math.abs(i - WALL.r0), u = seg(t, P + 0.05 + Math.min(0.9, dist * 0.004), P + 0.55 + Math.min(0.9, dist * 0.004));
+    const fall = E.expoIn(u);
+    if (i === WALL.r0) { el.style.opacity = 1; el.style.transform = 'none'; return; }
+    el.style.opacity = (1 - fall).toFixed(3); el.style.transform = fall > 0 ? `translateY(${(fall * 260 * (i < WALL.r0 ? -1 : 1)).toFixed(1)}px)` : 'none';
+  });
+  // on the sentence's own row, the bytes around it fade (left and right of the sentence)
+  const row = WALL.rowEls[WALL.r0]; const u0 = E.easeIn(seg(t, P + 0.1, P + 0.6));
+  [...row.childNodes].forEach((nd) => { if (nd.nodeType === 3) { /* text nodes can't fade: wrap once */ } });
+  if (!row.dataset.wrapped) { row.innerHTML = [...row.childNodes].map((nd) => nd.nodeType === 3 ? `<span class="ws">${esc(nd.textContent)}</span>` : nd.outerHTML).join(''); row.dataset.wrapped = 1; }
+  row.querySelectorAll('.ws').forEach((s) => { s.style.opacity = (1 - u0).toFixed(3); });
+  // the byte counter: up while the camera pulls back, down to the sentence's own bytes as the wrapper falls
+  const cnt = $('count');
+  const up = E.expoOut(seg(t, T.dive + 0.15, T.dive + 2.6)), down = E.expoIn(seg(t, P + 0.05, P + 1.25));
+  const v = lerp(lerp(D.wall.sentence_bytes, D.wall.bytes, up), D.wall.sentence_bytes, down);
+  cnt.innerHTML = `<b>${fmt(v)}</b> ${COPY.bytes}`;
+  op(cnt, seg(t, T.dive + 0.1, T.dive + 0.4) * (1 - seg(t, T.alice - 0.6, T.alice - 0.3)));
+}
+
+// ───────── labels on the tools grid ─────────
+function drawLabels(t, c) {
+  const L = [['lb1', 'cc', COPY.lbCC], ['lb2', 'cx', COPY.lbCX], ['lb3', 'sh', COPY.lbSH], ['lb4', 'web', COPY.lbWeb]];
+  const on = seg(t, T.grid + 0.6, T.grid + 1.0) * (1 - seg(t, T.fin - 0.4, T.fin - 0.1));
+  for (const [id, w, txt] of L) { const el = $(id); el.textContent = txt; el.style.transform = `translate(${WL[w][0]}px,${WL[w][1] - 64}px)`; el.style.fontSize = '44px'; op(el, on); }
+}
+
+// ───────── the whole middle of the film is one camera path over the world ─────────
+function buildCam() {
+  CAM = [];
+  const cc = WL.cc, cl = WL.cl, cx = WL.cx, sh = WL.sh, web = WL.web;
+  const mid = (r) => [r[0] + r[2] / 2, r[1] + r[3] / 2];
+  const prompt = [cc[0] + 430, cc[1] + 48 + 22 + 21 * 30 + 15];   // Claude Code's prompt row (row 21 of the 24-row pane: the input box sits at the bottom)
+  K(T.cc - 0.6, mid(cc), [960, 520], 1.0, 'linear');
+  hold(T.cc + 0.25);
+  K(T.cc + 1.1, prompt, [760, 600], 1.45, 'spring:0.55:0.1'); drift(T.dive - 0.3, 1.02);
+  // the dive: pull back out through the whole request (expo out), a short read, then the peel pushes back in
+  // (v3) the whole request sits between the byte counter and the caption band (y 150–810), so no caption is set over its bytes
+  K(T.dive + 1.5, [WALL.x + WALL.cols * WALL.cw / 2, WALL.y + WALL.rows * WALL.lh / 2], [960, 480], Math.min(1780 / (WALL.cols * WALL.cw), 640 / (WALL.rows * WALL.lh)), "expoOut");
+  drift(T.peel, 1.05);
+  K(T.peel + 1.0, [WALL.sx + D.wall.len * WALL.cw * (ZH ? 0.9 : 0.5), WALL.sy + 15], [960, 520], 1.7, 'expoInOut'); hold(T.alice - 0.5);
+  // Alice: her client with Leo's message just arrived, then a push onto Leo's Bash tool in her details pane
+  K(T.alice + 0.1, mid(cl), [960, 540], 0.98, 'whip'); drift(T.alice + 0.75, 1.02);
+  K(T.alice + 1.15, [cl[0] + CLP.form[0], cl[1] + CLP.form[1]], [980, 470], 1.55, 'spring:0.5:0.12'); drift(T.tool - 0.45, 1.03);
+  // Leo's terminal, whole: his own permission prompt, his yes, the command's real output (pane kept above the caption band)
+  K(T.tool + 0.1, mid(cc), [960, 446], 1.0, 'whip'); drift(T.result - 0.45, 1.05);
+  // back in her pane: the result, then her composer while she writes
+  K(T.result + 0.1, [cl[0] + CLP.rfocus[0], cl[1] + CLP.rfocus[1]], [1000, 450], 1.5, 'whip'); drift(T.result + 1.1, 1.02);
+  K(T.result + 1.1, [cl[0] + 800, cl[1] + 850], [960, 560], 1.3, 'spring:0.5:0.12'); drift(T.back - 0.1, 1.02);
+  // her answer on Leo's screen, under the output of the command she ran
+  K(T.back + 0.45, [CCANS.w[0] - 380, CCANS.w[1]], [960, 560], 1.3, 'whip'); drift(T.tools - 0.45, 1.04);
+  // Codex whole (Mia's question, the command Alice ran in Mia's repo, her answer), the shell, then the four of them
+  K(T.tools + 0.15, mid(cx), [960, 446], 1.0, 'whip'); drift(SH_AT - 0.45, 1.04);
+  K(SH_AT, [sh[0] + 641, sh[1] + 406], [1000, 440], 0.95, 'whip'); hold(T.grid);
+  K(T.grid + 1.0, [1692, 1054], [1000, 490], 0.40, 'expoInOut'); drift(T.fin - 0.5, 0.94);
+  K(T.fin, [1692, 1054], [1000, 490], 0.28, 'easeIn');
+}
+
+// ───────── sections that draw inside the world ─────────
+function drawMiddle(t) {
+  const on = t >= T.cc - 0.6 && t < T.fin;
+  op($('world'), on ? 1 - seg(t, T.fin - 0.45, T.fin - 0.05) : 0);
+  if (!on) { op($('count'), 0); return; }
+  const c = drawWorld(t);
+  // which windows are visible
+  const vis = (id, a, b) => op($(id), t >= a && t < b ? 1 : 0);
+  vis('cc', T.cc - 0.6, T.dive + 0.05); if ((t >= T.tool - 0.6 && t < T.result + 0.6) || t >= T.back - 0.6) op($('cc'), 1);
+  vis('cl', T.alice - 0.4, T.tool + 0.6); if (t >= T.result - 0.6 && t < T.back + 0.6) op($('cl'), 1); vis('cx', T.tools - 0.6, T.fin); vis('sh', SH_AT - 0.6, T.fin); vis('web', T.grid, T.fin);
+  if (t >= T.grid) { op($('cc'), 1); op($('cx'), 1); op($('sh'), 1); }
+  drawWall(t); drawLabels(t, c);
+  // the circle reveal: the world opens from the dot that just arrived (carry)
+  const W = $('world');
+  if (t < T.cc + 0.1) {   // clip-path is in the world's own (untransformed) space: map the dot's screen point back through the camera
+    // (v3) it starts opening only as the dot arrives (T.cc - 0.2), not while the dot is still on the thesis line
+    const g = DOTAT.ccIn, r = 2300 * E.expoIn(seg(t, T.cc - 0.2, T.cc + 0.1)) ** 0.6, lx = (g.x - c.s[0]) / c.z + c.f[0], ly = (g.y - c.s[1]) / c.z + c.f[1];
+    W.style.clipPath = `circle(${(r / c.z).toFixed(1)}px at ${lx.toFixed(1)}px ${ly.toFixed(1)}px)`; }
+  else W.style.clipPath = 'none';
+  // ── the carry, section by section ──
+  const W2S = (w, tt = t) => { const a = toScreen(camAt(tt), w); return { x: a[0], y: a[1], d: 13 * camAt(tt).z }; };
+  if (t >= T.cc && t < T.dive - 0.3) {                         // Claude Code's cursor
+    const g = cursorAt('cccur'); if (g) dotSet(g.x, g.y, g.d, 1);
+  } else if (t >= T.dive - 0.3 && t < T.peel + 1.0) {           // rides the end of the sentence inside the request
+    const r = $('wsent').getBoundingClientRect(); const d = Math.max(3, r.height * 0.42);
+    dotSet(r.right + d * 0.9, r.top + r.height * 0.55, d, 1);
+  } else if (t >= T.peel + 1.0 && t < T.alice + 0.4) {          // the sentence flies to Alice's client: the dot leads it
+    const r = $('wsent').getBoundingClientRect(), d = r.height * 0.42, a = { x: r.right + d * 0.9, y: r.top + r.height * 0.55, d };
+    const b = CL_POINT(T.alice + 0.4, CLP.bubble);
+    // a curve that lifts straight up off the end of his line first (control point above it), so it never runs back over his words
+    const u = E.appleInOut(seg(t, T.peel + 1.0, T.alice + 0.4)), cx = a.x + 80, cy = Math.min(a.y, b.y) - 320, v = 1 - u;
+    dotSet(v * v * a.x + 2 * v * u * cx + u * u * b.x, v * v * a.y + 2 * v * u * cy + u * u * b.y, lerp(a.d, b.d, u), 1);
+    $('wsent').style.opacity = (1 - seg(t, T.alice - 0.25, T.alice)).toFixed(3);
+  } else if (t >= T.alice + 0.4 && t < T.alice + 1.0) {         // lands on Leo's bubble, then glides to his Bash tool in her pane
+    const a = CL_POINT(T.alice + 0.4, CLP.bubble), b = CL_POINT(t, CLP.field);
+    dotGlide(a, b, E.appleInOut(seg(t, T.alice + 0.5, T.alice + 1.0)));
+  } else if (t >= T.alice + 1.0 && t < CLEXEC) {                // her caret in the command field, then onto 执行
+    // just after the text the client has drawn in this very footage frame (prep_data measures it: field_end), so the dot
+    // never covers a character; before her first key it waits at the field's start
+    const FE = D.clientCount.field_end, f = Math.round(pw(CLMAP, t)), c0 = D.clientCount.cmd0;
+    let ex = null; if (FE && Number.isFinite(c0) && f >= c0) for (let j = f; j >= c0 && ex === null; j--) if (FE[j] !== undefined) ex = FE[j] + 11;
+    const k = seg(t, CLTYPE[0], CLTYPE[1]), a = CL_POINT(t, [ex !== null ? ex : CLP.field[0] + CLP.fieldW * k, CLP.field[1]]), b = CL_POINT(t, CLP.exec), u = E.appleInOut(seg(t, CLEXEC - 0.4, CLEXEC - 0.08));
+    dotGlide(a, b, u);
+  } else if (t >= CLEXEC && t < T.tool + 0.35) {                // pressed (a dip), then it carries the call to Leo's terminal
+    const a = CL_POINT(CLEXEC, CLP.exec), press = 1 - 0.3 * Math.sin(Math.PI * seg(t, CLEXEC, CLEXEC + 0.18));
+    if (t < T.tool - 0.45) dotSet(a.x, a.y, a.d * press, 1);
+    else { const b = W2S(CCW.cmd, T.tool + 0.35), p = arc(a, b, E.appleInOut(seg(t, T.tool - 0.45, T.tool + 0.35)), 0.1); dotSet(p.x, p.y, p.d, 1); }
+  } else if (t >= T.tool + 0.35 && t < CCAPPROVE + 0.35) {      // waits beside the command in Leo's prompt until he says yes
+    const a = W2S(CCW.cmd), b = W2S(CCW.yes), u = E.appleInOut(seg(t, T.tool + 0.8, T.tool + 1.1));
+    dotGlide(a, b, u); DOT.o = t > T.tool + 1.1 ? blink(t, T.tool + 1.1) : 1;
+  } else if (t >= CCAPPROVE + 0.35 && t < T.result - 0.55) {    // then rides the end of the command's real output (it lands now)
+    const a = W2S(CCW.yes), b = W2S(CCW.out); dotGlide(a, b, E.appleInOut(seg(t, CCAPPROVE + 0.35, CCAPPROVE + 0.75)));
+  } else if (t >= T.result - 0.55 && t < T.result + 0.9) {      // the output goes back to her: onto the result in her pane
+    const a = W2S(CCW.out, T.result - 0.55), b = CL_POINT(Math.min(t, T.result + 0.4), CLP.result);
+    const u = seg(t, T.result - 0.55, T.result + 0.35), p = arc(a, b, E.appleInOut(u), 0.1);
+    dotSet(p.x, p.y, p.d * (1 - E.easeIn(seg(t, T.result + 0.5, T.result + 0.9))), 1);
+  } else if (t >= CLSEND + 0.05 && t < T.back + 0.6) {         // her sent bubble (once it is drawn) → Claude Code's answer line
+    const a = CL_POINT(CLSEND + 0.05, CLP.sent), b = ccAnswerPoint(T.back + 0.6);
+    const u = seg(t, CLSEND + 0.3, T.back + 0.6), p = arc(a, b, E.appleInOut(u), 0.1);
+    dotSet(p.x, p.y, p.d, seg(t, CLSEND + 0.05, CLSEND + 0.2));
+  } else if (t >= T.back + 0.6 && t < T.tools - 0.4) {
+    const b = ccAnswerPoint(t); dotSet(b.x, b.y, b.d, blink(t, T.back + 0.9));
+  } else if (t >= T.tools - 0.4 && t < CXENTER) {               // Codex's cursor while Mia types
+    const g = cursorAt('cxcur') || rowEndScreen('cxpre', CXINPUT, true); if (g) dotSet(g.x, g.y, g.d, 1); else { const b = W2S(CXW.cur); dotSet(b.x, b.y, b.d, 1); }
+  } else if (t >= CXENTER && t < SH_AT - 0.45) {                // her question goes up (the dot rides it), then Alice's answer lands
+    const a = W2S(CXW.cur), q = W2S(CXW.q), b = W2S(CXW.a), ta = CXENTER + 1.05;
+    if (t < ta) dotGlide(a, q, E.appleInOut(seg(t, CXENTER, CXENTER + 0.3)));
+    else { dotGlide(q, b, E.appleInOut(seg(t, ta, ta + 0.35))); DOT.o = t > ta + 0.5 ? blink(t, ta + 0.5) : 1; }
+  } else if (t >= SH_AT - 0.45 && t < T.grid + 0.2) {           // the shell's cursor, then the request goes out
+    const g = cursorAt('shcur'); if (g) dotSet(g.x, g.y, g.d, 1);
+  } else if (t >= T.grid + 0.2 && t < T.fin) {                  // pulls back to the web client: rides her conversation list
+    const r = $('web').getBoundingClientRect(), k = r.width / WL.web[2];
+    dotSet(r.left + 300 * k, r.top + 200 * k, Math.max(6, 16 * k), 1);
+  }
+}
+// points inside the client footage (footage px at 1584×1008) → screen
+const CLP = { bubble: [0, 0], sent: [0, 0], form: [0, 0], field: [0, 0], fieldW: 66, exec: [0, 0], result: [0, 0] };
+let CLEXEC = 19, CCAPPROVE = 21, CLTYPE = [18.2, 18.8];
+const CCW = { cmd: [0, 0], yes: [0, 0], out: [0, 0] };
+function CL_POINT(t, p) { const c = camAt(t), a = toScreen(c, [WL.cl[0] + p[0], WL.cl[1] + p[1]]); return { x: a[0], y: a[1], d: 18 * c.z }; }
+function ccAnswerPoint(t) {         // CCANS.w: the world point just after the end of her answer row (measured once from the DOM)
+  const c = camAt(t), a = toScreen(c, CCANS.w); return { x: a[0], y: a[1], d: 13 * c.z };
+}
+// probe: draw the world at time t, find the row that `pred` picks (the last match when `last`), return the world point just
+// after the end of its text (inverting the camera). Probes run in __ready only; each frame's own draw follows.
+// the screen point just after the end of the row `pred` picks in a terminal pane as it is drawn NOW (no probe)
+function rowEndScreen(preId, pred, last = false) {
+  const pre = $(preId), lines = pre.textContent.split('\n');
+  let i = -1; lines.forEach((l, k) => { if (pred(l) && (last || i < 0)) i = k; });
+  if (i < 0) return null;
+  const want = lines.slice(0, i).reduce((n, l) => n + l.length + 1, 0) + lines[i].trimEnd().length;
+  const tw = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT); let n = 0, nd;
+  while ((nd = tw.nextNode())) { const L = nd.textContent.length; if (n + L >= want) { const r = document.createRange(); r.setStart(nd, Math.max(0, want - n - 1)); r.setEnd(nd, want - n); const b = r.getBoundingClientRect();
+    return { x: b.right + b.height * 0.47, y: b.top + b.height * 0.55, d: b.height * 0.42 }; } n += L; }
+  return null;
+}
+function measureRow(t, pred, last = false, fallback = [WL.cc[0] + 600, WL.cc[1] + 400], preId = 'ccpre') {
+  drawWorld(t, true); const c = camAt(t), g = rowEndScreen(preId, pred, last);
+  return g ? [(g.x - c.s[0]) / c.z + c.f[0], (g.y - c.s[1]) / c.z + c.f[1]] : fallback;
+}
+const CXINPUT = (l) => /^\s*›\s*\S/.test(l) && !/Ask Codex/.test(l);   // Mia's input row while she types (Codex draws no cursor cell)
+function measureAnswer() {          // her answer: the LAST "●" row of the final snapshot (the first is Bash(npm test))
+  CCANS.w = measureRow(T.back + 1.5, (l) => l.startsWith('●'), true);
+}
+let CCANS = { w: [0, 0] };
+const CXW = { cur: [0, 0], q: [0, 0], a: [0, 0] };   // Codex: cursor at Enter, end of Mia's question, end of Alice's answer (world px)
+const DOTAT = {};
+
+// ───────── FINALE 43–46: "No AI in the middle." ─────────
+function buildFin() {
+  sseBlock('fin', COPY.fin, 'big', 0, 380, T.fin + 0.2, ZH ? 0.18 : 0.14, { center: true, logGap: 56 });
+  SSEB.fin.el.style.fontSize = '120px';
+  const m = document.createElement('div'); m.className = 'mid'; m.id = 'fin2'; m.textContent = COPY.fin2; $('fx').appendChild(m);
+  m.style.left = '0'; m.style.width = '1920px'; m.style.textAlign = 'center'; m.style.top = '575px';
+}
+function drawFin(t) {
+  const B = SSEB.fin, on = t >= T.fin && t < T.end;
+  op(B.el, on ? 1 - seg(t, T.end - 0.55, T.end - 0.4) : 0); op($('fin2'), on ? E.easeOut(seg(t, T.fin + 0.75, T.fin + 1.05)) * (1 - seg(t, T.end - 0.5, T.end - 0.38)) : 0);
+  if (!on) { op(B.log, 0); return; }
+  const g = sseShow('fin', t);
+  if (t < B.t0) {                       // the dot arrives from the grid's pull-back to the line start
+    const c = caretFor(g); const from = { x: 960, y: 540, d: 6 }; dotGlide(from, c, E.appleOut(seg(t, T.fin - 0.05, B.t0)));
+  } else if (t < T.end - 0.55) caretOn(g, t);
+  else { const c = caretFor(g); dotZoom(960, 540, FIELD, c.x, c.y, c.d, 1 - E.expoIn(seg(t, T.end - 0.55, T.end))); }
+}
+
+// ───────── END: 3D reprise (frames/end) → pixel-matched handoff → wordmark revealed from its outline → data: [DONE] ─────────
+const LK = { s: 0.9, x0: 0, y0: 0 };
+let GL = [], CARRY = null, ORIGIN = [0, 0], WORD_X0 = 0, WORD_X1 = 0;
+async function buildLock() {
+  const s = await (await fetch('brand/lockup.svg')).text();
+  const w = $('lockwrap'); w.innerHTML = s; const svg = w.querySelector('svg'); svg.id = 'lock';
+  const vb = svg.viewBox.baseVal; LK.x0 = Math.round((1920 - vb.width * LK.s) / 2); LK.y0 = Math.round(540 - vb.height * LK.s / 2 - 60);
+  svg.style.width = vb.width + 'px'; svg.style.height = vb.height + 'px';
+  svg.style.transform = `translate(${LK.x0}px,${LK.y0}px) scale(${LK.s})`;
+  const sr = svg.getBoundingClientRect(), k = sr.width / vb.width;
+  const box = (el) => { const r = el.getBoundingClientRect(); return { x0: (r.left - sr.left) / k, x1: (r.right - sr.left) / k, y0: (r.top - sr.top) / k, y1: (r.bottom - sr.top) / k }; };
+  CARRY = box(svg.querySelector('#carry'));
+  const sb = box(svg.querySelector('#sym')), bb = box(svg.querySelector('#body'));
+  ORIGIN = [(Math.min(sb.x0, CARRY.x0, bb.x0) + Math.max(sb.x1, CARRY.x1, bb.x1)) / 2, (Math.min(sb.y0, CARRY.y0, bb.y0) + Math.max(sb.y1, CARRY.y1, bb.y1)) / 2];
+  const wb = box(svg.querySelector('#word')), hb = box(svg.querySelector('#wordh'));
+  WORD_X0 = Math.min(wb.x0, hb.x0); WORD_X1 = Math.max(wb.x1, hb.x1);
+  const NS = 'http://www.w3.org/2000/svg';
+  const defs = document.createElementNS(NS, 'defs'), cp = document.createElementNS(NS, 'clipPath'), r = document.createElementNS(NS, 'rect');
+  cp.id = 'wclip'; r.id = 'wrect'; r.setAttribute('x', WORD_X0 - 4); r.setAttribute('y', -vb.height); r.setAttribute('height', vb.height * 3); r.setAttribute('width', 0);
+  cp.appendChild(r); defs.appendChild(cp); svg.insertBefore(defs, svg.firstChild);
+  // the clip must live in the svg's ROOT user space (where WORD_X0/X1 were measured), not inside the wordmark's own
+  // translate/scale group: wrap each wordmark group once and clip the wrapper
+  const groups = new Set(['word', 'wordh'].map((id) => svg.querySelector('#' + id).closest('g')));
+  for (const g of groups) { const w = document.createElementNS(NS, 'g'); g.parentNode.insertBefore(w, g); w.appendChild(g); w.setAttribute('clip-path', 'url(#wclip)'); }
+}
+function drawEnd(t) {
+  const w = $('lockwrap'); op($('fade'), seg(t, T.dur - 0.35, T.dur));
+  if (t >= T.end && t < HAND && !HAS3D.end && CARRY) {      // 2D stand-in for the reprise
+    const home = { x: LK.x0 + (CARRY.x0 + CARRY.x1) / 2 * LK.s, y: LK.y0 + (CARRY.y0 + CARRY.y1) / 2 * LK.s, d: (CARRY.x1 - CARRY.x0) * LK.s };
+    dotZoom(960, 540, FIELD, home.x, home.y, home.d, E.expoOut(seg(t, T.end, T.end + 1.8)));
+  }
+  if (!CARRY || t < HAND) { op(w, 0); op($('tag'), 0); op($('url'), 0); op($('done'), 0); return; }
+  op(w, 1);
+  const svg = $('lock'); for (const id of ['sym', 'carry', 'body']) op(svg.querySelector('#' + id), HAS3D.end ? 1 : E.easeOut(seg(t, HAND, HAND + 0.3)));
+  // the wordmark opens left → right behind a clip, on a 16th-note grid feel (expo out)
+  const W0 = HAND + 0.2, u = E.expoOut(seg(t, W0, W0 + 0.9));
+  $('wrect').setAttribute('width', (u * (WORD_X1 - WORD_X0 + 8)).toFixed(2));
+  // home: the head winks twice (the mark's own wink is the ">"; the head blinks like the opening dot)
+  const tw = W0 + 1.0;
+  const sym = svg.querySelector('#sym');
+  const wk = (t > tw + 0.9 && t < tw + 1.02) || (t > tw + 1.2 && t < tw + 1.32);
+  sym.style.transformBox = 'fill-box'; sym.style.transformOrigin = '30% 50%'; sym.style.transform = wk ? 'scaleX(0.25)' : 'none';
+  const tg = E.appleOut(seg(t, tw, tw + 0.7));
+  op($('tag'), tg); $('tag').style.transform = `translateY(${((1 - tg) * 16).toFixed(1)}px)`;
+  op($('url'), 0.95 * E.easeOut(seg(t, tw + 0.4, tw + 1.0)));
+  // the stream closes: the real last line curl printed
+  const dn = D.sse.lines[D.sse.lines.length - 1], n = clamp(Math.floor((t - (tw + 0.6)) * 30), 0, dn.length);
+  $('done').textContent = dn.slice(0, n); op($('done'), n > 0 ? 1 : 0);
+  DOT.o = 0;
+}
+
+// ───────── seek / meta / events / motion / handoff ─────────
+window.__seek = async (t) => {
+  pending.length = 0; DOT.o = 0;
+  drawOpen(t); drawThesis(t); drawMiddle(t); drawCaps(t); drawFin(t); drawEnd(t);
+  if (t < T.thesis && HAS3D.open) DOT.o = 0;
+  if (t >= T.end && (HAS3D.end || t >= HAND)) DOT.o = 0;
+  if (t >= T.end && !HAS3D.end && t < HAND) DOT.o = 1;
+  drawDot();
+  if (Q.has('hud')) { $('hud').style.display = 'block'; $('hud').textContent = t.toFixed(3); }
+  await Promise.all(pending);
+  return true;
+};
+window.__meta = { dur: T.dur, fps: 30, bpm: BPM };
+window.__events = () => {
+  const ev = [], add = (t, kind, x = {}) => ev.push({ t: +t.toFixed(4), kind, ...x });
+  add(2.0, 'hit'); add(T.thesis, 'carry'); add(T.cc, 'carry'); add(T.dive, 'hit'); add(T.peel, 'carry'); add(T.alice, 'carry');
+  add(T.back, 'carry'); add(T.tools, 'carry'); add(T.grid, 'hit'); add(T.fin, 'carry'); add(T.end, 'carry');
+  const chunkEv = (B) => B.words.forEach((_, k) => add(B.t0 + k * B.step, 'chunk'));
+  ['th1', 'th2', 'fin'].forEach((id) => chunkEv(SSEB[id]));
+  for (const C of CAPS) C.words.forEach((_, k) => add(C.t0 + k * (ZH ? 0.16 : 0.125), 'chunk', { soft: 1 }));
+  // keystrokes, from the real snapshots: every change of the typed prompt in Claude Code / Codex
+  const keys = (list, map, a, b) => { let last = null; for (let ft = a; ft < b; ft += 1 / 30) { const k = (() => { const ct = pw(map, ft); let i = 0; for (let j = 0; j < list.length; j++) if (list[j].t <= ct) i = j; return i; })(); if (last !== null && k !== last) add(ft, 'key', { soft: 1 }); last = k; } };
+  keys(D.cc, CCMAP, T.cc + 0.2, CCENTER - 0.02); keys(D.cx, CXMAP, T.tools, CXENTER - 0.02);
+  add(CCENTER, 'enter'); add(CXENTER, 'enter');
+  add(CLEXEC, 'click'); add(CCAPPROVE, 'enter'); add(T.result + 0.35, 'feat'); add(T.tool, 'carry'); add(T.result, 'carry');
+  for (let i = 0; i < SH_CMD.length; i += 6) add(SH_AT + i / SH_RATE, 'key', { soft: 1 }); add(SH_AT + SH_CMD.length / SH_RATE + 0.12, 'enter');
+  // Alice's typing in the client (keystroke times from the capture, mapped through the footage time map)
+  for (const k of CLKEYS) add(k, 'key');
+  add(CLSEND, 'send'); add(T.peel, 'swell'); add(T.end - 0.55, 'swell');
+  add(HAND + 0.2, 'type'); add(HAND + 1.2, 'home'); add(HAND + 1.8, 'done');
+  return ev.sort((a, b) => a.t - b.t);
+};
+let CLKEYS = [], CLSEND = 0, CCENTER = 12.6;
+window.__motion = (t0, t1) => {
+  if (t1 < T.cc - 0.6 || t0 > T.fin) return 0;
+  let m = 0;
+  for (let k = 0; k < 4; k++) {
+    const a = camAt(t0 + (t1 - t0) * k / 4), b = camAt(t0 + (t1 - t0) * (k + 1) / 4);
+    for (const p of [[0, 0], [1920, 1080], [960, 540], [0, 1080], [1920, 0]]) {
+      const wa = [(p[0] - a.s[0]) / a.z + a.f[0], (p[1] - a.s[1]) / a.z + a.f[1]], pb = toScreen(b, wa);
+      m = Math.max(m, Math.hypot(pb[0] - p[0], pb[1] - p[1]));
+    }
+  }
+  return m;
+};
+window.__handoff = () => ({ ppu: LK.s, sx: +(LK.x0 + ORIGIN[0] * LK.s).toFixed(3), sy: +(LK.y0 + ORIGIN[1] * LK.s).toFixed(3), ox: +ORIGIN[0].toFixed(3), oy: +ORIGIN[1].toFixed(3) });
+const exists = async (u) => { try { const r = await fetch(u, { method: 'HEAD' }); return r.ok; } catch (e) { return false; } };
+const getJ = async (u) => (await fetch(u)).json();
+
+// time maps from the capture's own event times (wall seconds since the capture script started)
+function buildMaps() {
+  const ev = {}; for (const e of D.tl.events) ev[e.kind] = e.t;
+  const R0 = ev.rec_start, FPS = 15, C = D.clientCount;
+  // Claude Code typing: Leo's first keystroke 0.3 s into the section, at 1.5–2.5× real speed, Enter by T.dive - 0.4;
+  // after Enter the pane runs at real time (its spinner)
+  const cs = ev.cc_type_start - 0.05, ce = ev.cc_enter + 0.05, dur = ce - cs, fStart = T.cc + 0.3, r = clamp(dur / (T.dive - 0.4 - fStart), 1.5, 2.5);
+  const fEnter = fStart + dur / r; CCENTER = fEnter;
+  CCMAP = [[fStart, cs], [fEnter, ce], [fEnter + 6, ce + 6]];
+  // the tool: his permission prompt is up as the shot lands, real time from there (his yes, the command's output)
+  CCAPPROVE = T.tool + 0.15 + (ev.leo_approve - ev.cc_perm);
+  // after his yes the 'Running…' wait (0.5–1.4 s of nothing) is cut: the output lands 0.35 s after the yes
+  const A = CCAPPROVE, out = Number.isFinite(ev.cc_tool_out) ? ev.cc_tool_out : ev.leo_approve + 0.4;
+  CCTOOL = [[T.tool - 1, ev.cc_perm - 0.3], [T.tool + 0.15, ev.cc_perm + 0.05], [A + 0.3, ev.leo_approve + 0.3]];
+  if (out - 0.1 > ev.leo_approve + 0.32) CCTOOL.push([A + 0.32, out - 0.1]);
+  CCTOOL.push([T.tool + 6, CCTOOL[CCTOOL.length - 1][1] + (T.tool + 6 - CCTOOL[CCTOOL.length - 1][0])]);
+  // her answer on Leo's screen: snapshots from her send, appearing at T.back + 0.5
+  CCBACK = [[T.back - 1, ev.alice_send - 0.2], [T.back + 0.45, ev.cc_reply_shown + 0.6], [T.back + 6, ev.cc_reply_shown + 6]];
+  // Codex: Mia types (≤2.5×), Enter, then the call Alice ran in Mia's repo and its output, then (cut) her answer
+  // the shot joins her typing about 45 % in (a cut inside the line), so Enter still lands 1.4 s into the shot
+  // (v3) a fixed 1.0 s typing window that joins her line 55 % in (whatever the take's real speed), Enter at T.tools + 1.2,
+  // 0.65 s of the command Alice ran in Mia's repo, then straight to the settled answer ("Worked for …", past Codex's
+  // in-turn tip rows), up a full second before the cut to curl
+  const xe = ev.cx_enter + 0.05, xs = ev.cx_type_start + 0.55 * (xe - ev.cx_type_start), xEnter = T.tools + 1.2;
+  CXENTER = xEnter;
+  const txt = (sn) => sn.rows.map((r) => r.map((x) => x.t).join('')).join('\n');
+  const wk = D.cx.find((sn) => sn.t > ev.alice_mia_send && /Worked for/.test(txt(sn)));
+  const tW = wk ? wk.t + 0.01 : ev.alice_mia_send + 0.8;
+  CXMAP = [[T.tools + 0.2, xs], [xEnter, xe], [xEnter + 0.3, xe + 0.3], [xEnter + 0.35, ev.cx_tool_out - 0.3], [xEnter + 1.0, ev.cx_tool_out + 0.35],
+           [xEnter + 1.05, tW], [T.fin, tW + (T.fin - xEnter - 1.05)]];
+  // Alice's client footage (15 fps), every frame index measured on the footage by prep_data where the client's own
+  // drawing lag matters (software GL under Xvfb draws ~1 s behind the input):
+  const lag = 0.9, fr = (wall) => (wall - R0 + lag) * FPS, num = (v, d) => (Number.isFinite(v) ? v : d);
+  const a0 = fr(ev.alice_received) + 4;
+  const form = num(C.form_frame, fr(ev.alice_bash_open) + 8), c0 = num(C.cmd0, fr(ev.alice_cmd_type_start)), c1 = num(C.cmd1, fr(ev.alice_cmd_type_end));
+  const xf = num(C.exec_frame, fr(ev.alice_exec)), rf = num(C.result_frame, fr(ev.alice_result_scroll) + 10);
+  const a1 = fr(ev.alice_type_start), a2 = fr(ev.alice_type_end);
+  const s0 = C.send_frame, s1 = C.sent_frame;
+  const sendF = Number.isFinite(s0) ? s0 - 1 : fr(ev.alice_send) + 10, sentF = Number.isFinite(s1) ? s1 : sendF + 1;
+  // her command types over ~0.55 s (≈1.5–2× real), 执行 at CLEXEC; the cut (navigating the pane) hides inside the push
+  const tC0 = T.alice + 1.2, tC1 = tC0 + clamp((c1 - c0) / FPS / 1.8, 0.35, 0.8); CLEXEC = tC1 + 0.45; CLTYPE = [tC0, tC1];
+  // her reply types in a fixed 1.6 s, starting 0.1 s after the cut to her composer (T.result + 1.1); her bubble lands 0.25 s after her last key and
+  // stays up (≥0.6 s) before the whip back to Leo
+  const TY0 = T.result + 1.2, TYD = 1.6, tEnd = TY0 + TYD;   // a fixed 1.6 s line (CJK rule: fixed duration, not rate)
+  CLMAP = [[T.alice - 0.4, a0], [T.alice + 1.0, a0 + 21],
+           [T.alice + 1.01, form], [tC0, c0 - 1], [tC1, c1], [CLEXEC - 0.01, c1 + 2], [CLEXEC, xf - 1], [T.tool + 0.7, xf - 1 + (T.tool + 0.7 - CLEXEC) * FPS],
+           [T.result - 0.7, rf], [T.result + 1.09, rf + 1],
+           [T.result + 1.1, a1 - 2], [TY0, a1], [tEnd, a2], [tEnd + 0.2, Math.max(a2, sendF)], [tEnd + 0.25, sentF], [T.back + 1, sentF + (T.back + 1 - tEnd - 0.25) * FPS]];
+  CLKEYS = []; const nA = [...TEXT_ALICE].length, kStep = ZH ? 1 : 2;
+  for (let i = 0; i < nA; i += kStep) CLKEYS.push(TY0 + (i / nA) * (tEnd - TY0));
+  for (let i = 0; i < 8; i += 2) CLKEYS.push(tC0 + (i / 8) * (tC1 - tC0));
+  CLSEND = tEnd + 0.25;
+  // web client: list, then her click into Leo's conversation
+  if (D.webInfo) { const n = D.nWeb; WEBMAP = [[T.grid, 0], [T.grid + 1.2, Math.min(n - 1, 4)], [T.fin, n - 1]]; }
+}
+const TEXT_ALICE = ZH ? '跑了你的测试，4 个全过，可以上线' : 'Ran your tests: all 4 pass. Ship it.';
+let CXENTER = 31.7;
+
+window.__ready = (async () => {
+  await document.fonts.load('600 60px "PingFang SF"'); await document.fonts.load('500 60px "PingFang SF"'); await document.fonts.load('400 20px JBM'); await document.fonts.load('700 20px JBM');
+  await document.fonts.ready;
+  HAS3D = { open: await exists('frames/open/0000.jpg'), end: await exists('frames/end/0000.jpg') };
+  const B = `data/${LANG}/`;
+  D = { cc: await getJ(B + 'cc.json'), cx: await getJ(B + 'cx.json'), wall: await getJ(B + 'wall.json'), sse: await getJ(B + 'sse.json'), tl: await getJ(B + 'timeline.json'), seen: await getJ(B + 'seen.json') };
+  D.webInfo = (await exists(B + 'footage/web/info.json')) ? await getJ(B + 'footage/web/info.json') : null;
+  D.nWeb = D.webInfo ? D.webInfo.times.length : 0;
+  D.clientCount = await getJ(B + 'footage/client/count.json'); D.nClient = D.clientCount.n;
+  // the real curl command Sam's request went out with (keys masked), and the real first chunk it printed
+  SH_CMD = `curl -sN http://127.0.0.1:18081/v1/chat/completions -H 'Authorization: Bearer ohk_••••••••' -H 'Content-Type: application/json' -d '${JSON.stringify(D.sse.request)}'`;
+  SH_OUT = [D.sse.lines[0]];
+  $('ccT').textContent = 'Leo — claude'; $('cxT').textContent = 'Mia — codex'; $('shT').textContent = 'Sam — bash';
+  $('tag').textContent = COPY.tag; $('url').textContent = COPY.url;
+  { const m = document.createElement('span'); m.textContent = 'M'.repeat(200); $('ccpre').appendChild(m); WALL.cw = m.getBoundingClientRect().width / 200; m.remove(); }
+  const cl = document.createElement('div'); cl.className = 'sse'; cl.id = 'caplog'; $('fx').appendChild(cl);
+  buildMaps(); buildWall(); buildThesis(); buildFin();
+  CAM = [{ t: 0, f: [641, 406], s: [960, 520], z: 1, e: 'linear' }];
+  // points in the client footage (1584-px frames, details pane open): Leo's bubble (pane still closed), his Bash form,
+  // its command field (the dot rides just after the typed text: "npm test" spans 1228–1294), 执行, the result once scrolled
+  // into view (the dot lands after the "结果 · 已完成" label, never on the green status check at 1232, which it turned orange), her sent bubble (right edge of the chat column)
+  CLP.bubble = [470, 845]; CLP.form = [1380, 830]; CLP.field = [1240, 770]; CLP.fieldW = 66; CLP.exec = [1380, 896]; CLP.result = [1342, 700]; CLP.rfocus = [1380, 760]; CLP.sent = [1150, 801];   // just past her bubble's right edge (1137), never over her last word
+  placeWall(); buildCam();
+  // rows of Leo's terminal: the command in his permission prompt, his "1. Yes", the last row of the output; her answer
+  CCW.cmd = measureRow(T.tool + 0.3, (l) => l.trim() === 'npm test');
+  CCW.yes = measureRow(T.tool + 0.3, (l) => l.includes('1. Yes'));
+  CCW.out = measureRow(T.result - 0.6, (l) => /duration_ms|pass 4/.test(l), true);
+  measureAnswer();
+  { const mid = [WL.cx[0] + 641, WL.cx[1] + 406];
+    CXW.cur = measureRow(CXENTER - 0.05, CXINPUT, true, mid, 'cxpre');
+    CXW.q = measureRow(CXENTER + 0.6, (l) => /^\s*›\s*Alice/.test(l), false, mid, 'cxpre');
+    CXW.a = measureRow(T.grid - 0.6, (l) => /^\s*•/.test(l), true, mid, 'cxpre'); }
+  buildCam();                       // the 'back' key frames her answer row
+  // the dot's entry point into Claude Code (the circle reveal centre)
+  DOTAT.ccIn = ccCursorScreen(T.cc + 0.6);
+  cap(T.cc + 0.6, T.dive - 0.65, ...COPY.capCC);          // gone before the request's bytes appear around his prompt (T.dive - 0.35)
+  cap(T.dive + 0.7, T.peel - 0.1, ...COPY.capWall);
+  cap(T.peel + 0.4, T.alice - 0.55, ...COPY.capPeel);      // the request sits above the caption band; gone before her client window enters (T.alice - 0.4)
+  cap(T.alice + 1.25, T.tool - 0.35, ...COPY.capAlice);      // after the push onto her pane lands: before it, the client window covers the caption band
+  cap(T.tool + 0.4, T.result - 0.35, ...COPY.capTool);
+  cap(T.result + 0.4, T.back - 0.35, ...COPY.capResult);
+  cap(T.back + 0.6, T.tools - 0.3, ...COPY.capBack);
+  cap(T.tools + 0.3, SH_AT + 0.6, ...COPY.capTools);
+  cap(T.grid + 0.9, T.fin - 0.4, ...COPY.capWeb);
+  await buildLock();
+  await new Promise((r) => setTimeout(r, 200));
+  await window.__seek(Number(Q.get('t') || 0));
+  return true;
+})();
+</script>
+</body></html>

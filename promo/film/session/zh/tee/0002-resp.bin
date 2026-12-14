@@ -1,0 +1,54 @@
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+x-accel-buffering: no
+transfer-encoding: chunked
+date: Thu, 10 Dec 2026 18:58:35 GMT
+
+FE
+event: message_start
+data: {"message":{"content":[],"created":1796929115,"id":"msg_63510415c62a45e48fdffb69740b3687","model":"openhuman-human","role":"assistant","type":"message","usage":{"input_tokens":12272,"output_tokens":0}},"type":"message_start"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+A4
+event: content_block_start
+data: {"content_block":{"id":"inv_1796929127545255","input":{},"name":"Bash","type":"tool_use"},"index":0,"type":"content_block_start"}
+
+
+9B
+event: content_block_delta
+data: {"delta":{"partial_json":"{\"command\":\"npm test\"}","type":"input_json_delta"},"index":0,"type":"content_block_delta"}
+
+
+49
+event: content_block_stop
+data: {"index":0,"type":"content_block_stop"}
+
+
+89
+event: message_delta
+data: {"delta":{"stop_reason":"tool_use"},"type":"message_delta","usage":{"input_tokens":12272,"output_tokens":8}}
+
+
+33
+event: message_stop
+data: {"type":"message_stop"}
+
+
+0
+

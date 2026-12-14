@@ -1,0 +1,43 @@
+{
+ "rest_calls": [
+  {
+   "url": "/v1/conversations?limit=200&deleted=true",
+   "status": 200
+  },
+  {
+   "url": "/v1/me",
+   "status": 200
+  },
+  {
+   "url": "/v1/conversations?limit=50",
+   "status": 200
+  },
+  {
+   "url": "/v1/conversations?limit=50",
+   "status": 200
+  },
+  {
+   "url": "/v1/conversations/cnv_01a2609bd16c7950b7122afa6ec6867c/messages?limit=1",
+   "status": 200
+  },
+  {
+   "url": "/v1/conversations/cnv_01a2609bd16c7950b7122afa6ec6867c/messages?limit=100",
+   "status": 200
+  },
+  {
+   "url": "/v1/conversations/cnv_01a2609bd16c7950b7122afa6ec6867c/messages?limit=100",
+   "status": 200
+  }
+ ],
+ "errors": [],
+ "console_tail": [
+  "warning: [GroupMarkerNotSet(crbug.com/242999)!:A0B01D003C000000]Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.",
+  "debug: Injecting <script> tag. Using callback.",
+  "warning: [GroupMarkerNotSet(crbug.com/242999)!:A0E01D003C000000]Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.",
+  "warning: [GroupMarkerNotSet(crbug.com/242999)!:A0101E003C000000]Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.",
+  "log: [FCM] Push notifications not active on TargetPlatform.linux (mobile only).",
+  "warning: [GroupMarkerNotSet(crbug.com/242999)!:A0E01D003C000000]Automatic fallback to software WebGL has been deprecated. Please use the --enable-unsafe-swiftshader flag to opt in to lower security guarantees for trusted content.",
+  "log: [AuthScreen] Connecting to: \"ws://localhost:8765/ws\"",
+  "log: [OpenHuman WS RECV] {\"event_id\":\"evt_01a2609c347274c28da6643f6132ac1b\",\"event_type\":\"session.connected\",\"conversation_id\":\"hum_demo_alice\",\"timestamp\":\"2026-12-10T15:39:39.506168889Z\",\"data\":{\"avatar_url\":null,\"display_name\":\"Alice Chen\",\"human_id\":\"hum_demo_alice\"}}"
+ ]
+}

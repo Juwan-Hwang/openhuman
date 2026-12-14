@@ -1,0 +1,68 @@
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+x-accel-buffering: no
+transfer-encoding: chunked
+date: Thu, 10 Dec 2026 18:59:10 GMT
+
+18A
+event: response.created
+data: {"response":{"created_at":1796929150,"id":"resp_01a26152de8d76918ab7fd01b6f7533a","model":"openhuman-human","object":"response","output":[],"status":"in_progress","usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":0}},"sequence_number":1,"type":"response.created"}
+
+
+192
+event: response.in_progress
+data: {"response":{"created_at":1796929150,"id":"resp_01a26152de8d76918ab7fd01b6f7533a","model":"openhuman-human","object":"response","output":[],"status":"in_progress","usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0},"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":0}},"sequence_number":2,"type":"response.in_progress"}
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+D
+: keepalive
+
+
+105
+event: response.output_item.added
+data: {"item":{"arguments":"","call_id":"inv_1796929169792448","id":"fc_01a2615331537e90801f4a1b222de014","name":"exec_command","type":"function_call"},"output_index":0,"sequence_number":3,"type":"response.output_item.added"}
+
+
+E9
+event: response.function_call_arguments.delta
+data: {"delta":"{\"cmd\":\"git log --oneline -3\"}","item_id":"fc_01a2615331537e90801f4a1b222de014","output_index":0,"sequence_number":4,"type":"response.function_call_arguments.delta"}
+
+
+EB
+event: response.function_call_arguments.done
+data: {"arguments":"{\"cmd\":\"git log --oneline -3\"}","item_id":"fc_01a2615331537e90801f4a1b222de014","output_index":0,"sequence_number":5,"type":"response.function_call_arguments.done"}
+
+
+13A
+event: response.output_item.done
+data: {"item":{"arguments":"{\"cmd\":\"git log --oneline -3\"}","call_id":"inv_1796929169792448","id":"fc_01a2615331537e90801f4a1b222de014","name":"exec_command","status":"completed","type":"function_call"},"output_index":0,"sequence_number":6,"type":"response.output_item.done"}
+
+
+255
+event: response.completed
+data: {"response":{"created_at":1796929150,"id":"resp_01a26152de8d76918ab7fd01b6f7533a","model":"openhuman-human","object":"response","output":[{"arguments":"{\"cmd\":\"git log --oneline -3\"}","call_id":"inv_1796929169792448","id":"fc_01a2615331537e90801f4a1b222de014","name":"exec_command","status":"completed","type":"function_call"}],"status":"completed","usage":{"input_tokens":11114,"input_tokens_details":{"cached_tokens":0},"output_tokens":13,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":11127}},"sequence_number":7,"type":"response.completed"}
+
+
+0
+

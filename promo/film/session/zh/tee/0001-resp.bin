@@ -1,0 +1,103 @@
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+x-accel-buffering: no
+transfer-encoding: chunked
+date: Thu, 10 Dec 2026 18:58:35 GMT
+
+FC
+event: message_start
+data: {"message":{"content":[],"created":1796929115,"id":"msg_ab1c6ea45a674218b6672bb70bddc80c","model":"openhuman-human","role":"assistant","type":"message","usage":{"input_tokens":766,"output_tokens":0}},"type":"message_start"}
+
+
+75
+event: content_block_start
+data: {"content_block":{"text":"","type":"text"},"index":0,"type":"content_block_start"}
+
+
+A9
+event: content_block_delta
+data: {"delta":{"text":"{\"title\":\"Alice，五点前能帮我看一下接\"}","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+49
+event: content_block_stop
+data: {"index":0,"type":"content_block_stop"}
+
+
+87
+event: message_delta
+data: {"delta":{"stop_reason":"end_turn"},"type":"message_delta","usage":{"input_tokens":766,"output_tokens":0}}
+
+
+33
+event: message_stop
+data: {"type":"message_stop"}
+
+
+0
+
+HTTP/1.1 200 OK
+content-type: text/event-stream
+cache-control: no-cache
+x-accel-buffering: no
+transfer-encoding: chunked
+date: Thu, 10 Dec 2026 18:58:51 GMT
+
+FE
+event: message_start
+data: {"message":{"content":[],"created":1796929131,"id":"msg_9de21a909f1449c2b2e8648b9ba47295","model":"openhuman-human","role":"assistant","type":"message","usage":{"input_tokens":12436,"output_tokens":0}},"type":"message_start"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+23
+event: ping
+data: {"type":"ping"}
+
+
+75
+event: content_block_start
+data: {"content_block":{"text":"","type":"text"},"index":0,"type":"content_block_start"}
+
+
+8A
+event: content_block_delta
+data: {"delta":{"text":"跑了你的测试，4 ","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+8B
+event: content_block_delta
+data: {"delta":{"text":"个全过，可以上线","type":"text_delta"},"index":0,"type":"content_block_delta"}
+
+
+49
+event: content_block_stop
+data: {"index":0,"type":"content_block_stop"}
+
+
+8A
+event: message_delta
+data: {"delta":{"stop_reason":"end_turn"},"type":"message_delta","usage":{"input_tokens":12436,"output_tokens":11}}
+
+
+33
+event: message_stop
+data: {"type":"message_stop"}
+
+
+0
+

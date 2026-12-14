@@ -1,0 +1,11 @@
+# Versions this film was rendered and mixed with (Python 3.12, Debian 13 aarch64, ffmpeg 7.1.6 with libx264), 2026-12-10.
+playwright==1.48.0          # then: python3 -m playwright install --with-deps chromium   (Chromium build 1140)
+numpy==2.5.5
+scipy==1.18.1
+pillow==13.0.0
+soundfile==0.14.0
+soxr==1.2.0
+fonttools
+# optional: pyte (scripts/cast2json.py)
+# earshot (SFX bank) is pinned to commit 925ebe56a1b755e5d354ab642bb8f344440cfa9c and installed by setup.sh
+# three.js 0.170.0 is installed into film/node_modules by setup.sh

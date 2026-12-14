@@ -1,0 +1,133 @@
+From 99d4961c99b0d81ce4aef202c3b9984f59f52bcc Mon Sep 17 00:00:00 2001
+From: Juwan-Hwang <180104975+Juwan-Hwang@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 15:58:25 +0000
+Subject: [PATCH] client: the seat's exports set Claude Code up too, with its
+ context window (BUG-07)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Claude Code 2.1.337 pointed at an OpenHuman seat printed on every start:
+  Model "openhuman-human" isn't recognized · context assumed to be 1m tokens
+It learns windows only for its own model ids: its gateway discovery reads
+/v1/models but keeps only ids matching /(claude|anthropic)/, and a model is
+'recognized' only from Anthropic's own catalog, so no /v1/models metadata
+the server can give removes it. Claude Code's own remedy is
+CLAUDE_CODE_MAX_CONTEXT_TOKENS (verified: the warning is gone with it).
+
+复制环境变量 now also gives ANTHROPIC_BASE_URL / ANTHROPIC_API_KEY /
+ANTHROPIC_MODEL and CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000 (the server's
+default window, OPENHUMAN_MODEL_CONTEXT_WINDOW). shellEnvFor() is pure;
+test/claude_code_env_test.dart; flutter test: 202 passed.
+---
+ client/lib/features/chat/share_sheet.dart | 42 +++++++++++++++++++----
+ client/test/claude_code_env_test.dart     | 33 ++++++++++++++++++
+ 2 files changed, 68 insertions(+), 7 deletions(-)
+ create mode 100644 client/test/claude_code_env_test.dart
+
+diff --git a/client/lib/features/chat/share_sheet.dart b/client/lib/features/chat/share_sheet.dart
+index 7ec7dd7..54c689b 100644
+--- a/client/lib/features/chat/share_sheet.dart
++++ b/client/lib/features/chat/share_sheet.dart
+@@ -242,12 +242,6 @@ API 密钥：$apiKey
+     }
+   }
+ 
+-  /// Builds shell environment variable export commands.
+-  String _buildShellEnv({required String baseUrl, required String apiKey}) {
+-    return '''export OPENAI_BASE_URL="$baseUrl"
+-export OPENAI_API_KEY="$apiKey"''';
+-  }
+-
+   Widget _specSheet(
+     BuildContext context, {
+     required String baseUrl,
+@@ -452,7 +446,11 @@ export OPENAI_API_KEY="$apiKey"''';
+                     onTap: ready
+                         ? () => _copyToClipboard(
+                               context,
+-                              _buildShellEnv(baseUrl: baseUrl, apiKey: apiKey),
++                              shellEnvFor(
++                                baseUrl: baseUrl,
++                                apiKey: apiKey,
++                                modelName: modelName,
++                              ),
+                               '环境变量',
+                             )
+                         : null,
+@@ -902,3 +900,33 @@ class _HoldersPlaceholder extends StatelessWidget {
+     );
+   }
+ }
++
++/// The shell exports for a caller's tool (the 复制环境变量 action).
++///
++/// OpenAI-style tools read OPENAI_*; Claude Code reads ANTHROPIC_* and
++/// knows nothing about a seat's model name, so without a window it warns
++/// `Model "…" isn't recognized · context assumed to be 1m tokens` on every
++/// start (Claude Code 2.1.337 only learns windows for its own model ids;
++/// a gateway's /v1/models can't teach it one). The window it should use is
++/// the one the server's /v1/models gives (BUG-07).
++String shellEnvFor({
++  required String baseUrl,
++  required String apiKey,
++  required String modelName,
++  int contextWindow = kSeatContextWindow,
++}) {
++  final root = baseUrl.endsWith('/v1')
++      ? baseUrl.substring(0, baseUrl.length - 3)
++      : baseUrl;
++  return '''export OPENAI_BASE_URL="$baseUrl"
++export OPENAI_API_KEY="$apiKey"
++# Claude Code
++export ANTHROPIC_BASE_URL="$root"
++export ANTHROPIC_API_KEY="$apiKey"
++export ANTHROPIC_MODEL="$modelName"
++export CLAUDE_CODE_MAX_CONTEXT_TOKENS=$contextWindow''';
++}
++
++/// The context window the server's /v1/models reports by default
++/// (`OPENHUMAN_MODEL_CONTEXT_WINDOW`, server/src/lib.rs `model_object`).
++const int kSeatContextWindow = 1000000;
+diff --git a/client/test/claude_code_env_test.dart b/client/test/claude_code_env_test.dart
+new file mode 100644
+index 0000000..1ade581
+--- /dev/null
++++ b/client/test/claude_code_env_test.dart
+@@ -0,0 +1,33 @@
++// BUG-07: Claude Code 2.1.337 pointed at an OpenHuman seat warned on every
++// start: Model "openhuman-human" isn't recognized · context assumed to be
++// 1m tokens. It learns context windows only for its own model ids, so the
++// seat's exports now give it the window itself.
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:openhuman_client/features/chat/share_sheet.dart';
++
++void main() {
++  test('the copied exports set up Claude Code with the seat\'s window', () {
++    final env = shellEnvFor(
++      baseUrl: 'https://seat.example.com/v1',
++      apiKey: 'ohk_test',
++      modelName: 'openhuman-human',
++    );
++    expect(env, contains('export OPENAI_BASE_URL="https://seat.example.com/v1"'));
++    expect(env, contains('export ANTHROPIC_BASE_URL="https://seat.example.com"'));
++    expect(env, contains('export ANTHROPIC_API_KEY="ohk_test"'));
++    expect(env, contains('export ANTHROPIC_MODEL="openhuman-human"'));
++    expect(env, contains('export CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000'));
++  });
++
++  test('the window follows the server when it is set', () {
++    final env = shellEnvFor(
++      baseUrl: 'http://127.0.0.1:8080/v1',
++      apiKey: 'k',
++      modelName: 'huang-zhiwen',
++      contextWindow: 200000,
++    );
++    expect(env, contains('CLAUDE_CODE_MAX_CONTEXT_TOKENS=200000'));
++    expect(env, contains('ANTHROPIC_MODEL="huang-zhiwen"'));
++  });
++}
+-- 
+2.47.3
+

@@ -1,0 +1,668 @@
+From 394548ec6e535c38e66b61582459e794403d3c30 Mon Sep 17 00:00:00 2001
+From: Juwan-Hwang <180104975+Juwan-Hwang@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 11:24:43 +0000
+Subject: [PATCH] server: answer caller tools' side calls locally, never
+ deliver them to the person (BUG-03)
+
+Claude Code (2.1.306, 2.1.337) sends a session-title request with every
+first message; Codex 0.175 sends a thread-title request. OpenHuman delivered
+each one to the human as a second conversation from the same caller, and the
+client opened it first, so Alice's reply went to the title call.
+
+- api/auxiliary.rs (new): deterministic, model-free answers. A title is the
+  first words the person typed (CJK-aware, capped to the schema's maxLength,
+  Codex's 'User prompt:' wrapper stripped); suggestions are empty; a JSON
+  schema is filled with the simplest valid value. Streaming and non-streaming.
+- openai.rs: auxiliary requests are answered there unless an agent seat is the
+  sole responder (aux_goes_to_seat); room_ingress.rs uses the same rule.
+- tests: unit tests in auxiliary.rs; tests/auxiliary_local.rs drives a Claude
+  Code /v1/messages title call and a Codex title call end to end and asserts
+  no message.received reaches the human.
+---
+ server/src/api/auxiliary.rs     | 404 ++++++++++++++++++++++++++++++++
+ server/src/api/mod.rs           |   1 +
+ server/src/api/openai.rs        |  23 +-
+ server/src/api/room_ingress.rs  |   2 +-
+ server/tests/auxiliary_local.rs | 146 ++++++++++++
+ 5 files changed, 574 insertions(+), 2 deletions(-)
+ create mode 100644 server/src/api/auxiliary.rs
+ create mode 100644 server/tests/auxiliary_local.rs
+
+diff --git a/server/src/api/auxiliary.rs b/server/src/api/auxiliary.rs
+new file mode 100644
+index 0000000..43ba23f
+--- /dev/null
++++ b/server/src/api/auxiliary.rs
+@@ -0,0 +1,404 @@
++//! Local, deterministic answers to a caller tool's auxiliary requests.
++//!
++//! Caller tools send side calls around the real chat: Claude Code asks for a
++//! session title with every first message, Codex asks for a thread title,
++//! other clients ask for input-box suggestions or a summary. None of these
++//! were typed by the person writing, so none of them may reach the person
++//! answering: delivered, each one opened a second, phantom conversation on
++//! Alice's screen (and the client opened it first, so her reply went to the
++//! title call while the real question waited).
++//!
++//! There is no AI in OpenHuman, and these answers are no exception. Each one
++//! is a pure function of the request: a title is the first words of what the
++//! person typed, a suggestion list is empty, a JSON schema is filled with the
++//! simplest value that validates. Nothing here pretends to be the human.
++
++use axum::{
++    response::{
++        sse::{Event as SseEvent, Sse},
++        IntoResponse, Response,
++    },
++    Json,
++};
++use serde_json::{json, Map, Value};
++use uuid::Uuid;
++
++use crate::openai_compat::{
++    ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, ChatRole,
++};
++
++/// What an auxiliary request gets back.
++#[derive(Debug, Clone, PartialEq)]
++pub(crate) enum AuxAnswer {
++    /// Plain assistant text (a title, JSON text, `NO_SUGGESTION`...).
++    Text(String),
++    /// A call to the request's one forced tool (Grok's `session_title`).
++    Tool { name: String, arguments: Value },
++}
++
++/// Words a title keeps at most (Claude Code asks for two to five).
++const TITLE_WORDS: usize = 5;
++/// Characters a title keeps at most when the text has no spaces (CJK).
++const TITLE_CHARS_CJK: usize = 16;
++/// Characters a title keeps at most in any language.
++const TITLE_CHARS_MAX: usize = 48;
++const FALLBACK_TITLE: &str = "New conversation";
++
++/// The text the person actually typed, as the side call quotes it.
++fn source_text(req: &ChatCompletionRequest) -> String {
++    let users: Vec<String> = req
++        .messages
++        .iter()
++        .filter(|m| m.role == ChatRole::User)
++        .map(|m| m.content.to_text())
++        .collect();
++    // Claude Code (and WorkBuddy) wrap the transcript in <session> tags.
++    for u in users.iter().rev() {
++        if let (Some(s), Some(e)) = (u.find("<session>"), u.rfind("</session>")) {
++            if e > s {
++                let inner = u[s + "<session>".len()..e].trim();
++                if !inner.is_empty() {
++                    return inner.to_string();
++                }
++            }
++        }
++    }
++    let last = users.last().cloned().unwrap_or_default();
++    // Codex: "Generate a concise, single-line task title ... " followed by
++    // the user's prompt as the last paragraph.
++    if last
++        .trim_start()
++        .starts_with("Generate a concise, single-line task title")
++    {
++        if let Some(p) = last
++            .split("\n\n")
++            .map(str::trim)
++            .filter(|p| !p.is_empty())
++            .last()
++        {
++            if !p.starts_with("Generate a concise") {
++                // Codex 0.17x labels the prompt: "User prompt:\n<text>".
++                let p = p.strip_prefix("User prompt:").unwrap_or(p).trim();
++                return p.to_string();
++            }
++        }
++    }
++    last
++}
++
++/// A short title made of the first words of `text`. Deterministic, and
++/// recognisably mechanical: it is a prefix of what was typed, nothing more.
++pub(crate) fn title_from(text: &str) -> String {
++    // Skip a leading user-quote line marker and collapse whitespace.
++    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
++    let words: Vec<&str> = flat.split(' ').filter(|w| !w.is_empty()).collect();
++    let mut t = if words.len() > 1 {
++        words
++            .iter()
++            .take(TITLE_WORDS)
++            .copied()
++            .collect::<Vec<_>>()
++            .join(" ")
++    } else {
++        flat.chars().take(TITLE_CHARS_CJK).collect()
++    };
++    // A CJK sentence with a stray space still has long "words".
++    let cjk = t.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c));
++    let cap = if cjk { TITLE_CHARS_CJK } else { TITLE_CHARS_MAX };
++    if t.chars().count() > cap {
++        t = t.chars().take(cap).collect();
++    }
++    let t = t
++        .trim_end_matches(|c: char| {
++            c.is_whitespace() || ",.;:!?，。；：！？、…—-".contains(c)
++        })
++        .trim()
++        .to_string();
++    if t.is_empty() {
++        FALLBACK_TITLE.to_string()
++    } else {
++        t
++    }
++}
++
++/// `s` cut to at most `max` characters, on a word boundary when it has one.
++fn cap_chars(s: &str, max: usize) -> String {
++    if s.chars().count() <= max {
++        return s.to_string();
++    }
++    let cut: String = s.chars().take(max).collect();
++    match cut.rfind(' ') {
++        Some(i) if i > 0 => cut[..i].trim_end().to_string(),
++        _ => cut,
++    }
++}
++
++/// The simplest value that validates against `schema`, with every string
++/// set to `title` (titles are what these schemas ask for).
++fn fill_schema(schema: &Value, title: &str, depth: usize) -> Value {
++    if depth > 8 {
++        return Value::Null;
++    }
++    if let Some(c) = schema.get("const") {
++        return c.clone();
++    }
++    if let Some(e) = schema.get("enum").and_then(|e| e.as_array()) {
++        if let Some(first) = e.first() {
++            return first.clone();
++        }
++    }
++    let ty = match schema.get("type") {
++        Some(Value::String(s)) => s.as_str(),
++        Some(Value::Array(a)) => a
++            .iter()
++            .filter_map(|v| v.as_str())
++            .find(|s| *s != "null")
++            .unwrap_or("null"),
++        _ if schema.get("properties").is_some() => "object",
++        _ => "string",
++    };
++    match ty {
++        "object" => {
++            let mut out = Map::new();
++            if let Some(props) = schema.get("properties").and_then(|p| p.as_object()) {
++                for (k, v) in props {
++                    out.insert(k.clone(), fill_schema(v, title, depth + 1));
++                }
++            }
++            Value::Object(out)
++        }
++        "array" => {
++            let min = schema.get("minItems").and_then(|v| v.as_u64()).unwrap_or(0);
++            let item = schema.get("items").cloned().unwrap_or(json!({}));
++            Value::Array(
++                (0..min.min(8))
++                    .map(|_| fill_schema(&item, title, depth + 1))
++                    .collect(),
++            )
++        }
++        "boolean" => Value::Bool(false),
++        "integer" | "number" => json!(schema.get("minimum").cloned().unwrap_or(json!(0))),
++        "null" => Value::Null,
++        _ => Value::String(title.to_string()),
++    }
++}
++
++/// The forced tool of a side call, if it has exactly one.
++fn forced_tool(req: &ChatCompletionRequest) -> Option<(String, Vec<String>)> {
++    super::openai::forced_tool(req)
++}
++
++/// The deterministic answer to an auxiliary request.
++pub(crate) fn answer(req: &ChatCompletionRequest) -> AuxAnswer {
++    let source = source_text(req);
++    let title = title_from(&source);
++
++    if let Some((name, required)) = forced_tool(req) {
++        let mut args = Map::new();
++        for p in required {
++            args.insert(p, Value::String(title.clone()));
++        }
++        return AuxAnswer::Tool {
++            name,
++            arguments: Value::Object(args),
++        };
++    }
++
++    if let Some(rf) = &req.response_format {
++        match rf.get("type").and_then(|v| v.as_str()) {
++            Some("json_schema") => {
++                let schema = rf
++                    .pointer("/json_schema/schema")
++                    .or_else(|| rf.get("schema"))
++                    .cloned()
++                    .unwrap_or(json!({"type": "object", "properties": {"title": {"type": "string"}}}));
++                let cap = schema
++                    .pointer("/properties/title/maxLength")
++                    .and_then(|v| v.as_u64())
++                    .unwrap_or(u64::MAX) as usize;
++                let title = cap_chars(&title, cap);
++                return AuxAnswer::Text(fill_schema(&schema, &title, 0).to_string());
++            }
++            Some("json_object") => {
++                return AuxAnswer::Text(json!({ "title": title }).to_string());
++            }
++            _ => {}
++        }
++    }
++
++    let sp: String = req
++        .messages
++        .iter()
++        .filter(|m| m.role == ChatRole::System)
++        .map(|m| m.content.to_text())
++        .collect::<Vec<_>>()
++        .join("\n");
++    let last_user = req
++        .messages
++        .iter()
++        .rev()
++        .find(|m| m.role == ChatRole::User)
++        .map(|m| m.content.to_text())
++        .unwrap_or_default();
++
++    // Claude Code's WebFetch: the page itself is the only honest answer a
++    // program without a model can give.
++    if let Some(rest) = last_user.trim_start().strip_prefix("Web page content:") {
++        let page: String = rest.trim().chars().take(4000).collect();
++        return AuxAnswer::Text(page);
++    }
++
++    let hay = format!("{}\n{}", sp, last_user).to_lowercase();
++    if hay.contains("no_suggestion") {
++        return AuxAnswer::Text("NO_SUGGESTION".to_string());
++    }
++    if hay.contains("\"suggestions\"") {
++        return AuxAnswer::Text(json!({ "suggestions": [] }).to_string());
++    }
++    if hay.contains("\"title\"") || hay.contains("{title") {
++        return AuxAnswer::Text(json!({ "title": title }).to_string());
++    }
++    AuxAnswer::Text(title)
++}
++
++/// Answer an auxiliary request on the spot, streaming or not, in the shape
++/// the caller asked for. Nothing is stored and nothing reaches the human.
++pub(crate) fn respond(req: ChatCompletionRequest) -> Response {
++    let model_name = req.model.clone().unwrap_or_else(|| "openhuman".to_string());
++    let ans = answer(&req);
++    tracing::info!(answer = ?ans, "Auxiliary request answered locally (not delivered to the human)");
++    if !req.stream {
++        return match ans {
++            AuxAnswer::Text(t) => Json(ChatCompletionResponse::from_human_reply(&t, &model_name)),
++            AuxAnswer::Tool { name, arguments } => Json(ChatCompletionResponse::from_tool_call(
++                &name,
++                &arguments,
++                &model_name,
++            )),
++        }
++        .into_response();
++    }
++    let completion_id = format!("chatcmpl-{}", Uuid::now_v7().simple());
++    let stream = async_stream::stream! {
++        let role = ChatCompletionChunk::role_header(&completion_id, &model_name);
++        yield Ok::<SseEvent, std::convert::Infallible>(
++            SseEvent::default().data(serde_json::to_string(&role).unwrap()),
++        );
++        match &ans {
++            AuxAnswer::Text(t) => {
++                let chunk = ChatCompletionChunk::content_delta(&completion_id, t, &model_name);
++                yield Ok(SseEvent::default().data(serde_json::to_string(&chunk).unwrap()));
++                let fin = ChatCompletionChunk::finish(&completion_id, &model_name);
++                yield Ok(SseEvent::default().data(serde_json::to_string(&fin).unwrap()));
++            }
++            AuxAnswer::Tool { name, arguments } => {
++                let call_id = format!("call_{}", Uuid::now_v7().simple());
++                let chunk = ChatCompletionChunk::tool_call_delta(
++                    &completion_id, &call_id, name, &arguments.to_string(), &model_name,
++                );
++                yield Ok(SseEvent::default().data(serde_json::to_string(&chunk).unwrap()));
++                let fin = ChatCompletionChunk::finish_tool_calls(&completion_id, &model_name);
++                yield Ok(SseEvent::default().data(serde_json::to_string(&fin).unwrap()));
++            }
++        }
++        let usage = ChatCompletionChunk::usage_chunk(&completion_id, &model_name);
++        yield Ok(SseEvent::default().data(serde_json::to_string(&usage).unwrap()));
++        yield Ok(SseEvent::default().data("[DONE]"));
++    };
++    Sse::new(stream).into_response()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn req(v: Value) -> ChatCompletionRequest {
++        serde_json::from_value(v).unwrap()
++    }
++
++    /// The shape of Claude Code 2.1.306's title request after the
++    /// Anthropic → Chat translation (captured 2026-12-09 for the launch film).
++    fn claude_code_title(session: &str) -> ChatCompletionRequest {
++        req(json!({
++            "model": "openhuman-human",
++            "stream": true,
++            "tools": [],
++            "response_format": {"type": "json_schema", "json_schema": {"name": "out", "schema": {
++                "type": "object",
++                "properties": {"title": {"type": "string"}},
++                "required": ["title"], "additionalProperties": false}}},
++            "messages": [
++                {"role": "system", "content": "You are naming a coding session so the user can pick it out of a long list of sessions."},
++                {"role": "user", "content": format!("<session>\n{session}\n</session>\n\nWrite the title in the predominant language of the session.")}
++            ]
++        }))
++    }
++
++    #[test]
++    fn claude_code_title_is_first_words_as_json() {
++        let r = claude_code_title("Alice, got 10 minutes to look at the API design before 5?");
++        assert!(super::super::openai::is_auxiliary_request(&r));
++        assert_eq!(
++            answer(&r),
++            AuxAnswer::Text(r#"{"title":"Alice, got 10 minutes to"}"#.to_string())
++        );
++    }
++
++    #[test]
++    fn chinese_title_is_a_prefix_without_trailing_punctuation() {
++        let r = claude_code_title("Alice，五点前能帮我看一下接口设计吗？大概十分钟");
++        let AuxAnswer::Text(t) = answer(&r) else { panic!() };
++        let v: Value = serde_json::from_str(&t).unwrap();
++        let title = v["title"].as_str().unwrap();
++        assert!("Alice，五点前能帮我看一下接口设计吗？大概十分钟".starts_with(title));
++        assert!(title.chars().count() <= TITLE_CHARS_CJK);
++        assert!(!title.ends_with('，'));
++    }
++
++    #[test]
++    fn answers_are_deterministic() {
++        let r = claude_code_title("hello there, a fixed sentence");
++        assert_eq!(answer(&r), answer(&r));
++    }
++
++    #[test]
++    fn codex_title_uses_the_prompt_paragraph() {
++        let r = req(json!({"model": "m", "messages": [{"role": "user",
++            "content": "Generate a concise, single-line task title for this request.\n\nUser prompt:\nIs the staging deploy still waiting on your review?"}]}));
++        assert_eq!(answer(&r), AuxAnswer::Text("Is the staging deploy still".into()));
++    }
++
++    #[test]
++    fn suggestions_are_empty_and_forced_tools_are_called() {
++        let s = req(json!({"model": "m", "messages": [
++            {"role": "system", "content": "Suggest the next prompt. Reply NO_SUGGESTION when none."},
++            {"role": "user", "content": "x"}]}));
++        assert_eq!(answer(&s), AuxAnswer::Text("NO_SUGGESTION".into()));
++        let t = req(json!({"model": "m",
++            "tools": [{"type": "function", "function": {"name": "session_title",
++                "parameters": {"type": "object", "properties": {"session_title": {"type": "string"}}, "required": ["session_title"]}}}],
++            "tool_choice": "required",
++            "messages": [{"role": "system", "content": "Write a title"}, {"role": "user", "content": "deploy the docs site"}]}));
++        assert_eq!(
++            answer(&t),
++            AuxAnswer::Tool { name: "session_title".into(), arguments: json!({"session_title": "deploy the docs site"}) }
++        );
++    }
++
++    #[test]
++    fn schema_fill_validates_simple_shapes() {
++        let s = json!({"type": "object", "properties": {
++            "title": {"type": "string"}, "isNew": {"type": "boolean"},
++            "tags": {"type": "array", "items": {"type": "string"}},
++            "mode": {"enum": ["a", "b"]}}});
++        assert_eq!(
++            fill_schema(&s, "T", 0),
++            json!({"title": "T", "isNew": false, "tags": [], "mode": "a"})
++        );
++    }
++
++    #[test]
++    fn empty_text_falls_back() {
++        assert_eq!(title_from("   "), FALLBACK_TITLE);
++    }
++}
+diff --git a/server/src/api/mod.rs b/server/src/api/mod.rs
+index 302d678..de3c913 100644
+--- a/server/src/api/mod.rs
++++ b/server/src/api/mod.rs
+@@ -8,6 +8,7 @@ pub mod adapters;
+ pub mod agents;
+ pub mod assistants;
+ pub mod audio;
++pub mod auxiliary;
+ pub mod batches;
+ pub mod chatkit;
+ pub mod completions;
+diff --git a/server/src/api/openai.rs b/server/src/api/openai.rs
+index 370029b..002116c 100644
+--- a/server/src/api/openai.rs
++++ b/server/src/api/openai.rs
+@@ -552,7 +552,7 @@ fn client_from_user_agent(headers: &HeaderMap) -> Option<String> {
+ /// A request offering exactly one tool and forcing the model to call it
+ /// (`tool_choice` "required" or naming it): a structured side call, such as
+ /// Grok's `session_title`. Returns the tool's name and required parameters.
+-fn forced_tool(req: &ChatCompletionRequest) -> Option<(String, Vec<String>)> {
++pub(crate) fn forced_tool(req: &ChatCompletionRequest) -> Option<(String, Vec<String>)> {
+     let tools = req.tools.as_ref()?.as_array()?;
+     if tools.len() != 1 {
+         return None;
+@@ -1426,6 +1426,16 @@ pub async fn chat_completions(
+         .and_then(|m| m.pointer(&format!("/{TASK_KEY}/session")))
+         .is_some();
+     let auxiliary = !session_task && (task.is_some() || is_auxiliary_request(&req));
++
++    // A side call the caller's tool made on its own (a session title, an
++    // input suggestion) was never typed by anyone: it must not reach a
++    // person as a conversation. Answer it here, deterministically, with no
++    // model involved (see `auxiliary.rs`). Only an agent seat that is the
++    // sole responder still receives it, since a seat reads the output
++    // contract and answers in the caller's shape.
++    if auxiliary && task.is_none() && !aux_goes_to_seat(&app, &principal.human.id).await {
++        return crate::api::auxiliary::respond(req);
++    }
+     let tokenizer = headers
+         .get("x-openhuman-tokenizer")
+         .and_then(|v| v.to_str().ok())
+@@ -2183,6 +2193,17 @@ pub(crate) fn is_connection_probe(req: &ChatCompletionRequest) -> bool {
+         && turns[0].content.to_text().trim() == "Reply with OK."
+ }
+ 
++/// Whether an auxiliary request goes to an agent seat rather than being
++/// answered locally: only when no person's device is attached and a seat is
++/// (or was a moment ago, between its polls).
++async fn aux_goes_to_seat(app: &AppState, human_id: &str) -> bool {
++    if app.connections.is_online(human_id).await {
++        !app.connections.has_human_device(human_id).await
++    } else {
++        crate::seat::seat_recently_detached(human_id)
++    }
++}
++
+ pub(crate) fn handle_meta_request(req: ChatCompletionRequest, purpose: &str) -> Response {
+     // Meta answers are synthesized on the spot; echo the caller's own
+     // model name back, as a real model endpoint would.
+diff --git a/server/src/api/room_ingress.rs b/server/src/api/room_ingress.rs
+index b3fb7a6..eb7b0e8 100644
+--- a/server/src/api/room_ingress.rs
++++ b/server/src/api/room_ingress.rs
+@@ -130,7 +130,7 @@ pub async fn room_chat_completions(
+         return handle_meta_request(req, agent_purpose);
+     }
+     if is_auxiliary_request(&req) {
+-        return handle_meta_request(req, "auxiliary");
++        return crate::api::auxiliary::respond(req);
+     }
+ 
+     let profile = AgentProfile::extract(&headers, &req, &principal.agent.id);
+diff --git a/server/tests/auxiliary_local.rs b/server/tests/auxiliary_local.rs
+new file mode 100644
+index 0000000..4709a37
+--- /dev/null
++++ b/server/tests/auxiliary_local.rs
+@@ -0,0 +1,146 @@
++//! Auxiliary requests (a caller tool's session-title call) are answered by
++//! the server itself and never reach the human as a conversation.
++//!
++//! Regression for the launch-film capture (2026-12-09): Claude Code 2.1.306
++//! and 2.1.337 send a title request with every first message. It was marked
++//! auxiliary but still delivered to Alice as a second conversation from the
++//! same caller, which the client opened first; her reply went to the title
++//! call while the real question kept waiting.
++
++use futures::stream::StreamExt;
++use openhuman_server::build_router;
++use openhuman_server::storage::memory::MemoryStore;
++use openhuman_server::storage::AppState;
++use serde_json::{json, Value};
++use tokio_tungstenite::tungstenite::Message as WsMessage;
++
++const DEMO_KEY: &str = "ohk_demo_alice_codex";
++
++type Ws = tokio_tungstenite::WebSocketStream<
++    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
++>;
++
++/// Next `message.received` within `ms`, skipping every other event.
++async fn next_received(ws: &mut Ws, ms: u64) -> Option<Value> {
++    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
++    loop {
++        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
++        match tokio::time::timeout(left, ws.next()).await {
++            Err(_) => return None,
++            Ok(Some(Ok(WsMessage::Text(t)))) => {
++                let v: Value = serde_json::from_str(&t).unwrap();
++                if v["event_type"] == "message.received" {
++                    return Some(v);
++                }
++            }
++            Ok(Some(Ok(_))) => continue,
++            _ => return None,
++        }
++    }
++}
++
++/// Claude Code's title call, as it sends it (Anthropic Messages API).
++fn claude_code_title_call(text: &str) -> Value {
++    json!({
++        "model": "openhuman-human",
++        "max_tokens": 32000,
++        "stream": false,
++        "tools": [],
++        "system": [
++            {"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude."},
++            {"type": "text", "text": "You are naming a coding session so the user can pick it out of a long list of sessions. The title is a name for what the session is about."}
++        ],
++        "output_config": {"format": {"type": "json_schema", "schema": {
++            "type": "object", "properties": {"title": {"type": "string"}},
++            "required": ["title"], "additionalProperties": false}}},
++        "messages": [{"role": "user", "content": [{"type": "text",
++            "text": format!("<session>\n{text}\n</session>\n\nWrite the title in the predominant language of the session.")}]}]
++    })
++}
++
++#[tokio::test]
++async fn title_call_is_answered_locally_and_never_reaches_the_human() {
++    let app = build_router(AppState::from_store(MemoryStore::seeded()));
++    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let addr = listener.local_addr().unwrap();
++    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
++
++    // Alice's client is online.
++    let (mut ws, _) =
++        tokio_tungstenite::connect_async(format!("ws://{addr}/ws?api_key={DEMO_KEY}"))
++            .await
++            .unwrap();
++
++    let http = reqwest::Client::new();
++    let r = http
++        .post(format!("http://{addr}/v1/messages"))
++        .header("x-api-key", DEMO_KEY)
++        .header("anthropic-version", "2023-06-01")
++        .header("user-agent", "claude-cli/2.1.337 (external, cli)")
++        .json(&claude_code_title_call(
++            "Alice, got 10 minutes to look at the API design before 5?",
++        ))
++        .send()
++        .await
++        .unwrap();
++    assert!(r.status().is_success(), "status {}", r.status());
++    let body: Value = r.json().await.unwrap();
++    let text = body["content"][0]["text"].as_str().unwrap_or_default().to_string();
++    let title: Value = serde_json::from_str(&text).expect("title is JSON");
++    // Deterministic, mechanical: the first words of what was typed.
++    assert_eq!(title, json!({"title": "Alice, got 10 minutes to"}));
++
++    // Nothing reached Alice.
++    assert!(
++        next_received(&mut ws, 600).await.is_none(),
++        "the title call must not be delivered to the human"
++    );
++
++    // The real message still is, as the one conversation.
++    let chat = tokio::spawn({
++        let http = http.clone();
++        async move {
++            http.post(format!("http://{addr}/v1/chat/completions"))
++                .bearer_auth(DEMO_KEY)
++                .json(&json!({"model": "openhuman-human", "stream": true,
++                    "messages": [{"role": "user", "content": "Alice, got 10 minutes to look at the API design before 5?"}]}))
++                .send()
++                .await
++                .unwrap()
++        }
++    });
++    let got = next_received(&mut ws, 3000).await.expect("real message delivered");
++    assert_eq!(
++        got["data"]["text"],
++        "Alice, got 10 minutes to look at the API design before 5?"
++    );
++    chat.abort();
++}
++
++#[tokio::test]
++async fn codex_title_call_is_answered_locally() {
++    let app = build_router(AppState::from_store(MemoryStore::seeded()));
++    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let addr = listener.local_addr().unwrap();
++    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
++    let (mut ws, _) =
++        tokio_tungstenite::connect_async(format!("ws://{addr}/ws?api_key={DEMO_KEY}"))
++            .await
++            .unwrap();
++    let r: Value = reqwest::Client::new()
++        .post(format!("http://{addr}/v1/chat/completions"))
++        .bearer_auth(DEMO_KEY)
++        .json(&json!({"model": "openhuman-human", "messages": [{"role": "user",
++            "content": "Generate a concise, single-line task title for this request.\n\nIs the staging deploy still waiting on your review?"}]}))
++        .send()
++        .await
++        .unwrap()
++        .json()
++        .await
++        .unwrap();
++    assert_eq!(
++        r["choices"][0]["message"]["content"],
++        "Is the staging deploy still"
++    );
++    assert!(next_received(&mut ws, 600).await.is_none());
++}
+-- 
+2.47.3
+

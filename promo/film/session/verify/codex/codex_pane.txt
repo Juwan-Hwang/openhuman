@@ -1,0 +1,24 @@
+
+  >_ OpenAI Codex (v0.175.0)
+     /workspace/repos/openhuman/promo/film/session/codex/work
+
+
+› Alice, is the staging deploy still waiting on your review?
+
+
+• Approved it just now.
+
+  Worked for 8s • 15:39
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────
+  openhuman-human default · /workspace/repos/openhuman/promo/film/session/codex/work ·
+  Alice, is the staging deploy
+  ← for agents · ? for shortcuts                                  ⚠ 2 warnings · f2 to view

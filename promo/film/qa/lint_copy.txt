@@ -1,0 +1,3 @@
+# lint_copy --langs en zh --ban "Anything to API" "万物皆可 2API" "anything that can sit at a terminal" chatbot "chat bot" "digital human" "virtual human" "AI assistant" "AI agent" avatar 数字人 虚拟人 聊天机器人 "AI 助手" AI助手 智能体 数字分身  (comp served by http.server :8777 from film/, step 0.5 s; v3, 46 s)
+copy lint: clean
+EXIT 0

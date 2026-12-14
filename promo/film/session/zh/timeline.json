@@ -1,0 +1,157 @@
+{
+ "lang": "zh",
+ "events": [
+  {
+   "t": 9.717,
+   "kind": "rec_start"
+  },
+  {
+   "t": 11.734,
+   "kind": "cc_type_start"
+  },
+  {
+   "t": 14.206,
+   "kind": "cc_type_end"
+  },
+  {
+   "t": 14.759,
+   "kind": "cc_enter"
+  },
+  {
+   "t": 15.421,
+   "kind": "alice_received"
+  },
+  {
+   "t": 18.463,
+   "kind": "alice_details"
+  },
+  {
+   "t": 22.102,
+   "kind": "alice_tools"
+  },
+  {
+   "t": 23.466,
+   "kind": "alice_bash_open"
+  },
+  {
+   "t": 24.266,
+   "kind": "alice_cmd_type_start"
+  },
+  {
+   "t": 25.375,
+   "kind": "alice_cmd_type_end"
+  },
+  {
+   "t": 27.018,
+   "kind": "alice_exec"
+  },
+  {
+   "t": 29.239,
+   "kind": "cc_perm"
+  },
+  {
+   "t": 30.288,
+   "kind": "leo_approve"
+  },
+  {
+   "t": 31.108,
+   "kind": "cc_tool_out"
+  },
+  {
+   "t": 31.245,
+   "kind": "alice_result"
+  },
+  {
+   "t": 33.141,
+   "kind": "alice_result_scroll"
+  },
+  {
+   "t": 36.097,
+   "kind": "alice_type_start"
+  },
+  {
+   "t": 42.622,
+   "kind": "alice_type_end"
+  },
+  {
+   "t": 43.386,
+   "kind": "alice_send"
+  },
+  {
+   "t": 43.638,
+   "kind": "cc_reply_shown"
+  },
+  {
+   "t": 46.165,
+   "kind": "cx_type_start"
+  },
+  {
+   "t": 48.263,
+   "kind": "cx_type_end"
+  },
+  {
+   "t": 49.484,
+   "kind": "cx_enter"
+  },
+  {
+   "t": 50.182,
+   "kind": "alice_received_mia"
+  },
+  {
+   "t": 53.517,
+   "kind": "alice_open_mia"
+  },
+  {
+   "t": 69.302,
+   "kind": "alice_exec_mia"
+  },
+  {
+   "t": 72.057,
+   "kind": "alice_result_mia"
+  },
+  {
+   "t": 72.079,
+   "kind": "cx_tool_out"
+  },
+  {
+   "t": 80.757,
+   "kind": "alice_mia_send"
+  },
+  {
+   "t": 80.776,
+   "kind": "cx_reply_shown"
+  },
+  {
+   "t": 82.286,
+   "kind": "curl_sent"
+  },
+  {
+   "t": 82.39,
+   "kind": "alice_received_sam"
+  },
+  {
+   "t": 85.985,
+   "kind": "alice_open_sam"
+  },
+  {
+   "t": 86.924,
+   "kind": "alice2_type_start"
+  },
+  {
+   "t": 91.291,
+   "kind": "alice2_type_end"
+  },
+  {
+   "t": 91.95,
+   "kind": "alice2_send"
+  },
+  {
+   "t": 91.951,
+   "kind": "sam_done"
+  },
+  {
+   "t": 94.457,
+   "kind": "rec_stop"
+  }
+ ]
+}

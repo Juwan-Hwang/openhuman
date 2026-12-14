@@ -1,0 +1,15 @@
+integrated -14.0 LUFS, true peak -1.6 dBTP
+hit   2.000s  onset   +20 ms 
+hit   6.000s  onset    +5 ms 
+hit  10.000s  onset    +5 ms 
+hit  13.000s  onset    +5 ms 
+hit  15.000s  onset    +5 ms 
+hit  17.000s  onset    +5 ms 
+hit  20.000s  onset    +5 ms 
+hit  24.000s  onset    +5 ms 
+hit  28.000s  onset    +5 ms 
+hit  30.000s  onset    +5 ms 
+hit  35.000s  onset    +5 ms 
+hit  38.000s  onset   +20 ms 
+hit  40.000s  onset    +5 ms 
+EXIT 0
