@@ -630,7 +630,12 @@ pub async fn post_room_message(
     crate::api::files::remember_base(&headers);
     require_room(&app, &room_id).await?;
     let human_id = actor(&principal);
-    if app.room.room_member_role(&room_id, &human_id).await.is_none() {
+    if app
+        .room
+        .room_member_role(&room_id, &human_id)
+        .await
+        .is_none()
+    {
         return Err(err(
             StatusCode::FORBIDDEN,
             "not_a_member",

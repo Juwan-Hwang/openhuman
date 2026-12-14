@@ -4,7 +4,9 @@
 
 use futures::stream::StreamExt;
 use openhuman_server::build_router;
-use openhuman_server::model::identity::{AgentIdentity, ApiKey, ClientType, HumanIdentity, KeyScope};
+use openhuman_server::model::identity::{
+    AgentIdentity, ApiKey, ClientType, HumanIdentity, KeyScope,
+};
 use openhuman_server::storage::memory::MemoryStore;
 use openhuman_server::storage::traits::IdentityRepository;
 use openhuman_server::storage::AppState;
@@ -16,11 +18,11 @@ const BOB: &str = "ohk_profile_bob"; // responder key of hum_profile_bob
 
 /// A 1x1 PNG.
 const PNG: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
-    0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
-    0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
-    0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-    0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
 ];
 
 /// Memory by default; the live database when `OPENHUMAN_BACKEND=postgres`.
@@ -113,7 +115,12 @@ async fn caller_key(addr: &str) -> String {
 async fn me_reads_and_edits_only_the_keys_own_human() {
     let addr = serve().await;
 
-    let r = http().get(format!("http://{addr}/v1/me")).bearer_auth(BOB).send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}/v1/me"))
+        .bearer_auth(BOB)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 200);
     let me: Value = r.json().await.unwrap();
     assert_eq!(me["id"], "hum_profile_bob");
@@ -173,7 +180,12 @@ async fn me_reads_and_edits_only_the_keys_own_human() {
 
     // A caller key (the person calling the human) may not read or edit them.
     let ck = caller_key(&addr).await;
-    let r = http().get(format!("http://{addr}/v1/me")).bearer_auth(&ck).send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}/v1/me"))
+        .bearer_auth(&ck)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 403);
     let r = http()
         .patch(format!("http://{addr}/v1/me"))
@@ -185,9 +197,18 @@ async fn me_reads_and_edits_only_the_keys_own_human() {
     assert_eq!(r.status(), 403);
 
     // No key, bad key.
-    let r = http().get(format!("http://{addr}/v1/me")).send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}/v1/me"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 401);
-    let r = http().get(format!("http://{addr}/v1/me")).bearer_auth("ohk_nope").send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}/v1/me"))
+        .bearer_auth("ohk_nope")
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 401);
 }
 
@@ -219,7 +240,11 @@ async fn avatar_upload_is_served_publicly_and_replaced() {
     assert!(url.starts_with("/v1/avatars/file-"), "{url}");
 
     // Anyone loads it without a key.
-    let r = http().get(format!("http://{addr}{url}")).send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}{url}"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 200);
     assert_eq!(r.headers()["content-type"], "image/png");
     assert_eq!(r.bytes().await.unwrap().as_ref(), PNG);
@@ -237,7 +262,11 @@ async fn avatar_upload_is_served_publicly_and_replaced() {
         .unwrap();
     let url2 = me["avatar_url"].as_str().unwrap().to_string();
     assert_ne!(url, url2);
-    let r = http().get(format!("http://{addr}{url}")).send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}{url}"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 404);
 
     // An https URL is also accepted; DELETE goes back to the default.
@@ -267,7 +296,10 @@ async fn avatar_upload_is_served_publicly_and_replaced() {
     let ck = caller_key(&addr).await;
     let form = reqwest::multipart::Form::new()
         .text("purpose", "avatar")
-        .part("file", reqwest::multipart::Part::bytes(PNG.to_vec()).file_name("a.png"));
+        .part(
+            "file",
+            reqwest::multipart::Part::bytes(PNG.to_vec()).file_name("a.png"),
+        );
     let r = http()
         .post(format!("http://{addr}/v1/files"))
         .bearer_auth(&ck)
@@ -278,8 +310,10 @@ async fn avatar_upload_is_served_publicly_and_replaced() {
     assert_eq!(r.status(), 400);
 
     // Ordinary files are not served on the avatar route.
-    let form = reqwest::multipart::Form::new()
-        .part("file", reqwest::multipart::Part::bytes(PNG.to_vec()).file_name("a.png"));
+    let form = reqwest::multipart::Form::new().part(
+        "file",
+        reqwest::multipart::Part::bytes(PNG.to_vec()).file_name("a.png"),
+    );
     let f: Value = http()
         .post(format!("http://{addr}/v1/files"))
         .bearer_auth(&ck)
@@ -291,7 +325,10 @@ async fn avatar_upload_is_served_publicly_and_replaced() {
         .await
         .unwrap();
     let r = http()
-        .get(format!("http://{addr}/v1/avatars/{}", f["id"].as_str().unwrap()))
+        .get(format!(
+            "http://{addr}/v1/avatars/{}",
+            f["id"].as_str().unwrap()
+        ))
         .send()
         .await
         .unwrap();
@@ -324,7 +361,10 @@ async fn room_members_see_the_new_name_and_get_a_push() {
         .await
         .unwrap();
     let r = http()
-        .post(format!("http://{addr}/v1/invites/{}/accept", inv["code"].as_str().unwrap()))
+        .post(format!(
+            "http://{addr}/v1/invites/{}/accept",
+            inv["code"].as_str().unwrap()
+        ))
         .bearer_auth(BOB)
         .send()
         .await
@@ -394,10 +434,17 @@ async fn the_seat_key_can_use_its_file_library() {
     let addr = serve().await;
 
     // Responder key: list, upload, meta, content, delete.
-    let r = http().get(format!("http://{addr}/v1/files")).bearer_auth(BOB).send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}/v1/files"))
+        .bearer_auth(BOB)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
-    let form = reqwest::multipart::Form::new()
-        .part("file", reqwest::multipart::Part::bytes(b"hi".to_vec()).file_name("a.txt"));
+    let form = reqwest::multipart::Form::new().part(
+        "file",
+        reqwest::multipart::Part::bytes(b"hi".to_vec()).file_name("a.txt"),
+    );
     let f: Value = http()
         .post(format!("http://{addr}/v1/files"))
         .bearer_auth(BOB)
@@ -409,7 +456,12 @@ async fn the_seat_key_can_use_its_file_library() {
         .await
         .unwrap();
     let id = f["id"].as_str().unwrap().to_string();
-    let r = http().get(format!("http://{addr}/v1/files/{id}")).bearer_auth(BOB).send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}/v1/files/{id}"))
+        .bearer_auth(BOB)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 200);
     let r = http()
         .get(format!("http://{addr}/v1/files/{id}/content"))
@@ -427,7 +479,11 @@ async fn the_seat_key_can_use_its_file_library() {
         .json()
         .await
         .unwrap();
-    assert!(list["data"].as_array().unwrap().iter().any(|x| x["id"] == id.as_str()));
+    assert!(list["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x["id"] == id.as_str()));
     let r = http()
         .delete(format!("http://{addr}/v1/files/{id}"))
         .bearer_auth(BOB)
@@ -438,7 +494,12 @@ async fn the_seat_key_can_use_its_file_library() {
 
     // Caller keys keep working; uploads (not part of the library) stay callers' only.
     let ck = caller_key(&addr).await;
-    let r = http().get(format!("http://{addr}/v1/files")).bearer_auth(&ck).send().await.unwrap();
+    let r = http()
+        .get(format!("http://{addr}/v1/files"))
+        .bearer_auth(&ck)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status(), 200);
     let r = http()
         .post(format!("http://{addr}/v1/uploads"))

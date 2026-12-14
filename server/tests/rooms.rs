@@ -1968,7 +1968,10 @@ async fn trashing_a_group_hides_it_only_for_that_member() {
 
     // The shared room can't be destroyed through the 1:1 permanent path.
     let res = http()
-        .delete(format!("http://{}/v1/conversations/{}/permanent", addr, room))
+        .delete(format!(
+            "http://{}/v1/conversations/{}/permanent",
+            addr, room
+        ))
         .bearer_auth("ohk_test_tbob")
         .send()
         .await
@@ -2081,7 +2084,10 @@ async fn member_posts_a_file_members_download_tools_read_a_line() {
 
     // A tool joiner has a request open.
     let req = http()
-        .post(format!("http://{}/rooms/{}/v1/chat/completions", addr, room))
+        .post(format!(
+            "http://{}/rooms/{}/v1/chat/completions",
+            addr, room
+        ))
         .bearer_auth(&tool_key)
         .json(&serde_json::json!({
             "model": "files", "stream": true,
@@ -2134,7 +2140,10 @@ async fn member_posts_a_file_members_download_tools_read_a_line() {
         .filter_map(|c| c["choices"][0]["delta"]["content"].as_str())
         .collect();
     assert!(
-        text.contains(&format!("[fbob] 看这个\n[文件] notes.txt (11 B) 下载: {}", caller_url)),
+        text.contains(&format!(
+            "[fbob] 看这个\n[文件] notes.txt (11 B) 下载: {}",
+            caller_url
+        )),
         "tool text: {}",
         text
     );
@@ -2158,7 +2167,10 @@ async fn member_posts_a_file_members_download_tools_read_a_line() {
 
     // The tool joiner downloads through the room's own base URL.
     let res = http()
-        .get(format!("http://{}/rooms/{}/v1/files/{}/content", addr, room, fid))
+        .get(format!(
+            "http://{}/rooms/{}/v1/files/{}/content",
+            addr, room, fid
+        ))
         .bearer_auth(&tool_key)
         .send()
         .await
@@ -2168,7 +2180,10 @@ async fn member_posts_a_file_members_download_tools_read_a_line() {
     // A file never posted to this room is not reachable that way.
     let other = upload(&addr, "ohk_test_fbob", "secret.txt", b"nope").await;
     let res = http()
-        .get(format!("http://{}/rooms/{}/v1/files/{}/content", addr, room, other))
+        .get(format!(
+            "http://{}/rooms/{}/v1/files/{}/content",
+            addr, room, other
+        ))
         .bearer_auth(&tool_key)
         .send()
         .await
@@ -2355,7 +2370,10 @@ async fn workbuddy_first_room_message_posts_at_once_and_resend_is_clean() {
 
     // WorkBuddy's title call comes first: answered on the spot, no log.
     let res = http()
-        .post(format!("http://{}/rooms/{}/v1/chat/completions", addr, room))
+        .post(format!(
+            "http://{}/rooms/{}/v1/chat/completions",
+            addr, room
+        ))
         .bearer_auth(&key)
         .header("user-agent", WB_UA)
         .header("x-agent-purpose", "conversation_topic")

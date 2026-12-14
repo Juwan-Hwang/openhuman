@@ -819,10 +819,7 @@ mod tests {
     fn stop_notices_are_not_speech() {
         let aborted = "<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running background tasks may still be running in the background.\n</turn_aborted>";
         assert_eq!(strip_injections_part(aborted), "");
-        assert_eq!(
-            strip_injections(&format!("{aborted}\n\n群聊")),
-            "群聊"
-        );
+        assert_eq!(strip_injections(&format!("{aborted}\n\n群聊")), "群聊");
         assert_eq!(
             strip_injections_part("[Request interrupted by user for tool use]"),
             ""

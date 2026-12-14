@@ -344,8 +344,7 @@ pub async fn can_read(
             app.room.room_member_role(&cid, human_id).await.is_some()
         } else {
             c.participants.iter().any(|p| {
-                p.participant.participant_id == agent_id
-                    || p.participant.participant_id == human_id
+                p.participant.participant_id == agent_id || p.participant.participant_id == human_id
             })
         };
         if ok {
@@ -446,7 +445,11 @@ pub fn link_base() -> String {
     if let Some(u) = env("SERVER_PUBLIC_URL").or_else(|| env("OPENHUMAN_PUBLIC_URL")) {
         return u.trim().trim_end_matches('/').to_string();
     }
-    seen_base().read().ok().and_then(|g| g.clone()).unwrap_or_default()
+    seen_base()
+        .read()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or_default()
 }
 
 /// Validate and share the files a sender attaches to a message in

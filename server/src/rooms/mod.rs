@@ -772,7 +772,10 @@ pub async fn append_and_broadcast(
         text,
     );
     let mut event = event;
-    if let (Some(a), Some(obj)) = (stored.metadata.get("attachments"), event.data.as_object_mut()) {
+    if let (Some(a), Some(obj)) = (
+        stored.metadata.get("attachments"),
+        event.data.as_object_mut(),
+    ) {
         obj.insert("attachments".to_string(), a.clone());
     }
     // Its place in the room log: a device that sees a push skip past the

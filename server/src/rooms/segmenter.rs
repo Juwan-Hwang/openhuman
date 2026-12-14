@@ -189,7 +189,10 @@ mod interjection_tests {
     #[test]
     fn workbuddy_probe_and_envelope() {
         assert!(is_client_auto_prompt("Reply with OK."));
-        assert_eq!(strip_interjection_leadin("<user_query>测试</user_query>"), "测试");
+        assert_eq!(
+            strip_interjection_leadin("<user_query>测试</user_query>"),
+            "测试"
+        );
         assert!(is_tool_not_found_retry(
             "<user_query>测试</user_query>\n<system-reminder data-role=\"error-recovery\">\n## Model error retry: Tool Not Found\n\nYou attempted to call a tool named \"ohka_noop\" but it does not exist"
         ));

@@ -929,7 +929,10 @@ impl crate::storage::traits::RoomRepository for MemoryStore {
         data.room_notices.push((notice, delivered));
     }
 
-    async fn room_notices_pending(&self, human_id: &str) -> Vec<crate::storage::traits::RoomNotice> {
+    async fn room_notices_pending(
+        &self,
+        human_id: &str,
+    ) -> Vec<crate::storage::traits::RoomNotice> {
         let data = self.data.lock().await;
         let mut out: Vec<_> = data
             .room_notices

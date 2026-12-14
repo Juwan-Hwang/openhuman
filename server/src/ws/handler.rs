@@ -155,7 +155,8 @@ async fn handle_connection(socket: WebSocket, app: AppState, headers: HeaderMap,
     crate::api::files::remember_base(&headers);
 
     // 7. Send `session.connected` event immediately.
-    let connected_event = protocol::session_connected_with_avatar(&human_id, &display_name, avatar_url.as_deref());
+    let connected_event =
+        protocol::session_connected_with_avatar(&human_id, &display_name, avatar_url.as_deref());
     let _ = push_tx.send(protocol::event_to_json(&connected_event));
 
     // 8. Drain pending messages for the human's conversations.
@@ -548,7 +549,11 @@ async fn handle_reply_send(
     let mut attachments: Vec<serde_json::Value> = Vec::new();
     let mut text_owned = text.to_string();
     if !file_ids.is_empty() {
-        if is_room && crate::rooms::role_of(app, conversation_id, human_id).await.is_none() {
+        if is_room
+            && crate::rooms::role_of(app, conversation_id, human_id)
+                .await
+                .is_none()
+        {
             // Fall through: the room branch below answers not_a_member.
         } else {
             match crate::api::files::attach_to_conversation(

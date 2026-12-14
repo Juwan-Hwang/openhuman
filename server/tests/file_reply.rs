@@ -5,7 +5,9 @@
 //! uploader).
 
 use openhuman_server::build_router;
-use openhuman_server::model::identity::{AgentIdentity, ApiKey, ClientType, HumanIdentity, KeyScope};
+use openhuman_server::model::identity::{
+    AgentIdentity, ApiKey, ClientType, HumanIdentity, KeyScope,
+};
 use openhuman_server::storage::memory::MemoryStore;
 use openhuman_server::storage::traits::IdentityRepository;
 use openhuman_server::storage::AppState;
@@ -182,14 +184,26 @@ async fn one_to_one_reply_carries_a_file_the_tool_can_download() {
         .to_string();
     let expected_url = format!("http://{addr}/v1/files/{fid}/content");
     assert!(
-        content.contains(&format!("给你\n[文件] report.txt (11 B) 下载: {expected_url}")),
+        content.contains(&format!(
+            "给你\n[文件] report.txt (11 B) 下载: {expected_url}"
+        )),
         "caller saw: {content}"
     );
 
     // The tool downloads with its own key; a stranger cannot.
-    let r = client.get(&expected_url).bearer_auth(CALLER).send().await.unwrap();
+    let r = client
+        .get(&expected_url)
+        .bearer_auth(CALLER)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status().as_u16(), 200);
     assert_eq!(r.bytes().await.unwrap().as_ref(), b"report body");
-    let r = client.get(&expected_url).bearer_auth(STRANGER).send().await.unwrap();
+    let r = client
+        .get(&expected_url)
+        .bearer_auth(STRANGER)
+        .send()
+        .await
+        .unwrap();
     assert_eq!(r.status().as_u16(), 404);
 }

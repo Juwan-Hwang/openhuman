@@ -107,8 +107,7 @@ fn clean_line(s: &str) -> String {
 }
 
 fn valid_avatar_url(u: &str) -> bool {
-    if u.chars().count() > URL_MAX_CHARS || u.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
+    if u.chars().count() > URL_MAX_CHARS || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return false;
     }
     if let Some(id) = u.strip_prefix(AVATAR_PATH_PREFIX) {
@@ -127,7 +126,10 @@ pub fn parse_patch(body: &Value) -> Result<HumanProfilePatch, (String, String)> 
     if let Some(k) = obj.keys().find(|k| !known.contains(&k.as_str())) {
         return Err((
             "unknown_field".into(),
-            format!("'{k}' cannot be changed here (allowed: {}).", known.join(", ")),
+            format!(
+                "'{k}' cannot be changed here (allowed: {}).",
+                known.join(", ")
+            ),
         ));
     }
     let mut patch = HumanProfilePatch::default();
@@ -174,7 +176,10 @@ pub fn parse_patch(body: &Value) -> Result<HumanProfilePatch, (String, String)> 
             Some(Value::Null) => patch.metadata.push((key.into(), None)),
             Some(Value::String(s)) => {
                 let v = if key == "bio" {
-                    s.trim().chars().filter(|c| *c == '\n' || !c.is_control()).collect::<String>()
+                    s.trim()
+                        .chars()
+                        .filter(|c| *c == '\n' || !c.is_control())
+                        .collect::<String>()
                 } else {
                     clean_line(s)
                 };
@@ -184,12 +189,20 @@ pub fn parse_patch(body: &Value) -> Result<HumanProfilePatch, (String, String)> 
                         format!("{key} is at most {max} characters."),
                     ));
                 }
-                patch
-                    .metadata
-                    .push((key.into(), if v.is_empty() { None } else { Some(Value::String(v)) }));
+                patch.metadata.push((
+                    key.into(),
+                    if v.is_empty() {
+                        None
+                    } else {
+                        Some(Value::String(v))
+                    },
+                ));
             }
             Some(_) => {
-                return Err((format!("invalid_{key}"), format!("{key} must be a string or null.")))
+                return Err((
+                    format!("invalid_{key}"),
+                    format!("{key} must be a string or null."),
+                ))
             }
         }
     }
@@ -249,7 +262,11 @@ pub async fn upload_avatar(
         return r;
     }
     if body.is_empty() {
-        return err(StatusCode::BAD_REQUEST, "empty_body", "Send the image bytes as the body.");
+        return err(
+            StatusCode::BAD_REQUEST,
+            "empty_body",
+            "Send the image bytes as the body.",
+        );
     }
     if body.len() > AVATAR_MAX_BYTES {
         return err(
@@ -351,7 +368,10 @@ fn profile_event_data(h: &HumanIdentity) -> Value {
     m.insert("display_name".into(), Value::String(h.display_name.clone()));
     m.insert(
         "avatar_url".into(),
-        h.avatar_url.clone().map(Value::String).unwrap_or(Value::Null),
+        h.avatar_url
+            .clone()
+            .map(Value::String)
+            .unwrap_or(Value::Null),
     );
     m.insert("title".into(), str_meta(h, "title"));
     Value::Object(m)
@@ -382,16 +402,56 @@ mod tests {
 
     #[test]
     fn patch_validation() {
-        assert!(parse_patch(&json!({"display_name": "  小明  "})).unwrap().display_name.as_deref() == Some("小明"));
-        assert_eq!(parse_patch(&json!({"display_name": "   "})).unwrap_err().0, "display_name_required");
-        assert_eq!(parse_patch(&json!({"display_name": "x".repeat(41)})).unwrap_err().0, "display_name_too_long");
-        assert_eq!(parse_patch(&json!({"display_name": "a@b"})).unwrap_err().0, "display_name_invalid");
-        assert_eq!(parse_patch(&json!({"id": "hum_other"})).unwrap_err().0, "unknown_field");
-        assert_eq!(parse_patch(&json!({"avatar_url": "http://x"})).unwrap_err().0, "invalid_avatar_url");
-        assert_eq!(parse_patch(&json!({"avatar_url": "javascript:alert(1)"})).unwrap_err().0, "invalid_avatar_url");
+        assert!(
+            parse_patch(&json!({"display_name": "  小明  "}))
+                .unwrap()
+                .display_name
+                .as_deref()
+                == Some("小明")
+        );
+        assert_eq!(
+            parse_patch(&json!({"display_name": "   "})).unwrap_err().0,
+            "display_name_required"
+        );
+        assert_eq!(
+            parse_patch(&json!({"display_name": "x".repeat(41)}))
+                .unwrap_err()
+                .0,
+            "display_name_too_long"
+        );
+        assert_eq!(
+            parse_patch(&json!({"display_name": "a@b"})).unwrap_err().0,
+            "display_name_invalid"
+        );
+        assert_eq!(
+            parse_patch(&json!({"id": "hum_other"})).unwrap_err().0,
+            "unknown_field"
+        );
+        assert_eq!(
+            parse_patch(&json!({"avatar_url": "http://x"}))
+                .unwrap_err()
+                .0,
+            "invalid_avatar_url"
+        );
+        assert_eq!(
+            parse_patch(&json!({"avatar_url": "javascript:alert(1)"}))
+                .unwrap_err()
+                .0,
+            "invalid_avatar_url"
+        );
         assert!(parse_patch(&json!({"avatar_url": "/v1/avatars/file-abc123"})).is_ok());
-        assert_eq!(parse_patch(&json!({"avatar_url": null})).unwrap().avatar_url, Some(None));
-        assert_eq!(parse_patch(&json!({"title": "t".repeat(61)})).unwrap_err().0, "title_too_long");
+        assert_eq!(
+            parse_patch(&json!({"avatar_url": null}))
+                .unwrap()
+                .avatar_url,
+            Some(None)
+        );
+        assert_eq!(
+            parse_patch(&json!({"title": "t".repeat(61)}))
+                .unwrap_err()
+                .0,
+            "title_too_long"
+        );
     }
 
     #[test]

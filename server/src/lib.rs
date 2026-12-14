@@ -521,10 +521,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         // A key of their own for each person who may reach the seat.
         // The human's own profile (seat keys only; see api::me).
-        .route(
-            "/v1/me",
-            get(api::me::get_me).patch(api::me::patch_me),
-        )
+        .route("/v1/me", get(api::me::get_me).patch(api::me::patch_me))
         .route(
             "/v1/me/avatar",
             post(api::me::upload_avatar).delete(api::me::delete_avatar),

@@ -1949,7 +1949,10 @@ impl RoomRepository for PostgresStore {
         }
     }
 
-    async fn room_notices_pending(&self, human_id: &str) -> Vec<crate::storage::traits::RoomNotice> {
+    async fn room_notices_pending(
+        &self,
+        human_id: &str,
+    ) -> Vec<crate::storage::traits::RoomNotice> {
         let rows = sqlx::query(
             "SELECT id, human_id, room_id, kind, room_title, by_id, by_name, created_at \
                FROM room_notices WHERE human_id = $1 AND delivered_at IS NULL \

@@ -2930,7 +2930,9 @@ mod tests {
     fn stopped_and_resent_turn_posts_the_words_once() {
         let aborted = "<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running background tasks may still be running in the background.\n</turn_aborted>";
         let ctx = "<system-reminder data-role=\"user-context\">\n<user_info>\nOS Version: win32\n</user_info>\n</system-reminder>";
-        let q = |t: &str| format!("<system-reminder data-role=\"additional-data\">\n<current_time>\nnow\n</current_time>\n</system-reminder>\n<user_query>{t}</user_query>");
+        let q = |t: &str| {
+            format!("<system-reminder data-role=\"additional-data\">\n<current_time>\nnow\n</current_time>\n</system-reminder>\n<user_query>{t}</user_query>")
+        };
         let req = request(json!({
             "model": "m", "stream": true,
             "messages": [

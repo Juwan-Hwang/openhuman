@@ -124,7 +124,11 @@ fn normalize_parts(client: &ClientType, parts: &[ContentPart]) -> String {
             if part.part_type != "text" {
                 continue;
             }
-            if let Some(q) = part.text.as_deref().and_then(|t| extract_tag(t, "user_query")) {
+            if let Some(q) = part
+                .text
+                .as_deref()
+                .and_then(|t| extract_tag(t, "user_query"))
+            {
                 return with_notes(q);
             }
         }
